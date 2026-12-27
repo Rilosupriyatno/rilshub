@@ -1,6 +1,7 @@
 //! Small status window. All logic lives in the library; slow work runs off the UI thread.
 mod accounts_tab;
 mod activity_tab;
+mod clone_dialog;
 mod repos_tab;
 
 use eframe::egui;
@@ -57,7 +58,8 @@ pub struct App {
     // repos
     pub repos: Vec<RepoStatus>,
     pub repos_job: Pending<Vec<RepoStatus>>,
-    pub selected: Option<usize>,
+    pub view: Option<repos_tab::RepoView>,
+    pub clone_dialog: Option<clone_dialog::CloneDialog>,
     pub commits: Vec<CommitRow>,
     pub commits_job: Pending<Vec<CommitRow>>,
     pub bind_choice: Option<String>,
@@ -81,7 +83,8 @@ impl App {
             filter_repo: None,
             repos: Vec::new(),
             repos_job: Pending::idle(),
-            selected: None,
+            view: None,
+            clone_dialog: None,
             commits: Vec::new(),
             commits_job: Pending::idle(),
             bind_choice: None,
@@ -124,9 +127,8 @@ impl App {
     fn poll_jobs(&mut self) {
         if let Some(r) = self.repos_job.poll() {
             self.repos = r;
-            self.selected = None;
-            self.commits.clear();
         }
+        repos_tab::poll(self);
         if let Some(c) = self.commits_job.poll() {
             self.commits = c;
         }
@@ -154,6 +156,9 @@ impl eframe::App for App {
                 }
             });
         });
+        if self.clone_dialog.is_some() && !clone_dialog::show(self, ctx) {
+            self.clone_dialog = None;
+        }
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Activity => activity_tab::show(self, ui),
             Tab::Repos => repos_tab::show(self, ui),

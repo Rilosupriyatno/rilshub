@@ -184,8 +184,13 @@ pub fn check_repo(cfg: &Config, path: &Path, tokens: &dyn TokenSource, api: &dyn
 
 /// Last `limit` commits, each flagged by whether the author email matches.
 pub fn commits(path: &Path, expected_email: &str, limit: usize) -> Vec<CommitRow> {
+    commits_at(path, "HEAD", expected_email, limit)
+}
+
+/// Like `commits`, for any branch or revision.
+pub fn commits_at(path: &Path, rev: &str, expected_email: &str, limit: usize) -> Vec<CommitRow> {
     let n = format!("-n{limit}");
-    let Some(out) = git_out(path, &["log", &n, "--format=%h%x1f%ad%x1f%s%x1f%ae", "--date=format:%d %b %Y %H:%M"]) else {
+    let Some(out) = git_out(path, &["log", rev, &n, "--format=%h%x1f%ad%x1f%s%x1f%ae", "--date=format:%d %b %Y %H:%M"]) else {
         return Vec::new();
     };
     out.lines()

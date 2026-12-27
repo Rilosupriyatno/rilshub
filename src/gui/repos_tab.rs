@@ -1,6 +1,112 @@
 use super::{App, GREEN, Pending, RED};
 use eframe::egui;
 use ghm::config::config_path;
+use ghm::gitops::{self, Branch, FileChange, MergeOutcome};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// Live state of the selected repo; every git call runs on a worker thread.
+pub struct RepoView {
+    pub path: PathBuf,
+    pub expected_email: String,
+    pub branches: Vec<Branch>,
+    pub changes: Vec<FileChange>,
+    pub checked: BTreeSet<String>,
+    pub selected_file: Option<(String, bool)>,
+    pub diff: String,
+    pub commit_msg: String,
+    pub new_branch: String,
+    pub history_rev: String,
+    pub conflicts: Vec<String>,
+    snapshot: Pending<(Vec<Branch>, Vec<FileChange>)>,
+    diff_job: Pending<String>,
+    op: Pending<Result<String, String>>,
+    op_name: String,
+}
+
+impl RepoView {
+    fn new(path: PathBuf, expected_email: String) -> Self {
+        let mut v = RepoView {
+            path,
+            expected_email,
+            branches: Vec::new(),
+            changes: Vec::new(),
+            checked: BTreeSet::new(),
+            selected_file: None,
+            diff: String::new(),
+            commit_msg: String::new(),
+            new_branch: String::new(),
+            history_rev: "HEAD".into(),
+            conflicts: Vec::new(),
+            snapshot: Pending::idle(),
+            diff_job: Pending::idle(),
+            op: Pending::idle(),
+            op_name: String::new(),
+        };
+        v.reload();
+        v
+    }
+
+    fn reload(&mut self) {
+        let p = self.path.clone();
+        self.snapshot = Pending::start(move || {
+            (gitops::branches(&p).unwrap_or_default(), gitops::status(&p).unwrap_or_default())
+        });
+    }
+
+    fn busy(&self) -> bool {
+        self.op.busy()
+    }
+
+    /// Run a git operation off the UI thread; result lands in the status message.
+    fn run(&mut self, name: &str, f: impl FnOnce(&Path) -> anyhow::Result<String> + Send + 'static) {
+        let p = self.path.clone();
+        self.op_name = name.to_string();
+        self.op = Pending::start(move || f(&p).map_err(|e| format!("{e:#}")));
+    }
+
+    fn show_diff(&mut self, file: String, staged: bool) {
+        let p = self.path.clone();
+        self.selected_file = Some((file.clone(), staged));
+        self.diff_job = Pending::start(move || gitops::diff(&p, &file, staged).unwrap_or_else(|e| e.to_string()));
+    }
+}
+
+pub fn poll(app: &mut App) {
+    let mut reload_history = false;
+    if let Some(v) = app.view.as_mut() {
+        if let Some((b, c)) = v.snapshot.poll() {
+            let paths: BTreeSet<String> = c.iter().map(|f| f.path.clone()).collect();
+            let seen: BTreeSet<String> = v.changes.iter().map(|f| f.path.clone()).collect();
+            v.checked.retain(|p| paths.contains(p));
+            // newly appearing files start checked, like GitHub Desktop
+            v.checked.extend(paths.difference(&seen).cloned());
+            v.conflicts = c.iter().filter(|f| f.conflicted()).map(|f| f.path.clone()).collect();
+            v.branches = b;
+            v.changes = c;
+        }
+        if let Some(d) = v.diff_job.poll() {
+            v.diff = d;
+        }
+        if let Some(r) = v.op.poll() {
+            app.message = match r {
+                Ok(m) => m,
+                Err(e) => format!("{} gagal: {e}", v.op_name),
+            };
+            v.reload();
+            reload_history = true;
+        }
+    }
+    if reload_history {
+        load_history(app);
+    }
+}
+
+fn load_history(app: &mut App) {
+    let Some(v) = &app.view else { return };
+    let (p, rev, email) = (v.path.clone(), v.history_rev.clone(), v.expected_email.clone());
+    app.commits_job = Pending::start(move || ghm::doctor::commits_at(&p, &rev, &email, 100));
+}
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
@@ -10,6 +116,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             app.reload_config();
             app.refresh_repos();
         }
+        if ui.button("Clone…").clicked() {
+            app.clone_dialog = Some(super::clone_dialog::CloneDialog::new(&app.cfg));
+        }
         if busy {
             ui.spinner();
             ui.label("memeriksa…");
@@ -17,69 +126,251 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.separator();
 
-    egui::SidePanel::left("repo_list").resizable(true).default_width(260.0).show_inside(ui, |ui| {
+    egui::SidePanel::left("repo_list").resizable(true).default_width(220.0).show_inside(ui, |ui| {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for i in 0..app.repos.len() {
                 let r = &app.repos[i];
                 let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let (mark, color) = if r.ok() { ("✓", GREEN) } else { ("✗", RED) };
                 let text = egui::RichText::new(format!("{mark} {name}")).color(color);
-                if ui.selectable_label(app.selected == Some(i), text).clicked() {
+                let sel = app.view.as_ref().is_some_and(|v| v.path == r.path);
+                if ui.selectable_label(sel, text).clicked() {
                     select(app, i);
                 }
             }
         });
     });
 
-    let Some(i) = app.selected else {
-        ui.label("Pilih repo di kiri untuk melihat detail dan riwayat commit.");
+    if app.view.is_none() {
+        ui.label("Pilih repo di kiri.");
+        return;
+    }
+    egui::ScrollArea::vertical().id_salt("repo_main").auto_shrink(false).show(ui, |ui| {
+        header(app, ui);
+        ui.separator();
+        branches_panel(app, ui);
+        ui.separator();
+        changes_panel(app, ui);
+        ui.separator();
+        history_panel(app, ui);
+    });
+}
+
+fn header(app: &mut App, ui: &mut egui::Ui) {
+    let Some(status) = app.repos.iter().find(|r| app.view.as_ref().is_some_and(|v| v.path == r.path)).cloned() else {
         return;
     };
-    let r = app.repos[i].clone();
-    ui.strong(r.repo.as_ref().map(|x| x.to_string()).unwrap_or_else(|| r.path.display().to_string()));
-    ui.label(r.path.display().to_string());
-    for c in &r.checks {
-        let color = if c.ok { GREEN } else { RED };
-        ui.colored_label(color, format!("{} {}: {}", if c.ok { "✓" } else { "✗" }, c.label, c.detail));
-    }
-
+    let v = app.view.as_mut().unwrap();
     ui.horizontal(|ui| {
-        if let Some(login) = &r.account {
-            if ui.button("Perbaiki identitas").clicked() {
-                app.message = match app.cfg.account(login) {
-                    Some(a) => match ghm::identity::fix_repo(&r.path, a) {
-                        Ok(()) => format!("Identitas commit diatur ke {}", a.email),
-                        Err(e) => format!("Gagal: {e}"),
-                    },
-                    None => format!("Akun {login} tidak ada"),
-                };
-                app.refresh_repos();
-            }
-        }
-        if let Some(repo) = &r.repo {
-            let logins: Vec<String> = app.cfg.accounts.iter().map(|a| a.login.clone()).collect();
-            egui::ComboBox::from_id_salt("bind")
-                .selected_text(app.bind_choice.clone().unwrap_or_else(|| "pilih akun".into()))
-                .show_ui(ui, |ui| {
-                    for l in logins {
-                        ui.selectable_value(&mut app.bind_choice, Some(l.clone()), l);
-                    }
-                });
-            if ui.add_enabled(app.bind_choice.is_some(), egui::Button::new("Ikat ke akun")).clicked() {
-                let login = app.bind_choice.clone().unwrap();
-                app.message = bind(app, &repo.to_string(), &login, &r.path);
-                app.refresh_repos();
-            }
+        ui.strong(status.repo.as_ref().map(|x| x.to_string()).unwrap_or_else(|| status.path.display().to_string()));
+        if let Some(a) = &status.account {
+            ui.label(format!("· akun {a}"));
         }
     });
-
-    ui.separator();
-    ui.strong("Riwayat commit (100 terakhir)");
-    if app.commits_job.busy() {
-        ui.spinner();
-        return;
+    let current = v.branches.iter().find(|b| b.current).cloned();
+    ui.horizontal(|ui| {
+        let enabled = !v.busy();
+        if ui.add_enabled(enabled, egui::Button::new("Fetch")).clicked() {
+            v.run("Fetch", |p| gitops::fetch(p).map(|_| "Fetch selesai.".into()));
+        }
+        let pull_label = match &current {
+            Some(b) if b.behind > 0 => format!("Pull ↓{}", b.behind),
+            _ => "Pull".into(),
+        };
+        if ui.add_enabled(enabled, egui::Button::new(pull_label)).clicked() {
+            v.run("Pull", |p| gitops::pull(p).map(|_| "Pull selesai.".into()));
+        }
+        let push_label = match &current {
+            Some(b) if b.upstream.is_none() => "Publish branch".to_string(),
+            Some(b) if b.ahead > 0 => format!("Push ↑{}", b.ahead),
+            _ => "Push".into(),
+        };
+        if ui.add_enabled(enabled, egui::Button::new(push_label)).clicked() {
+            v.run("Push", |p| gitops::push(p).map(|_| "Push selesai.".into()));
+        }
+        if v.busy() {
+            ui.spinner();
+            ui.label(format!("{}…", v.op_name));
+        }
+    });
+    for c in status.checks.iter().filter(|c| !c.ok || c.warn) {
+        ui.colored_label(if c.ok { ui.visuals().warn_fg_color } else { RED }, format!("{}: {}", c.label, c.detail));
     }
-    egui::ScrollArea::vertical().id_salt("commits").auto_shrink(false).show(ui, |ui| {
+    if let (Some(repo), false) = (&status.repo, status.ok()) {
+        bind_row(app, ui, &repo.to_string(), &status.path);
+    }
+}
+
+fn bind_row(app: &mut App, ui: &mut egui::Ui, repo: &str, path: &Path) {
+    ui.horizontal(|ui| {
+        let logins: Vec<String> = app.cfg.accounts.iter().map(|a| a.login.clone()).collect();
+        egui::ComboBox::from_id_salt("bind")
+            .selected_text(app.bind_choice.clone().unwrap_or_else(|| "pilih akun".into()))
+            .show_ui(ui, |ui| {
+                for l in logins {
+                    ui.selectable_value(&mut app.bind_choice, Some(l.clone()), l);
+                }
+            });
+        if ui.add_enabled(app.bind_choice.is_some(), egui::Button::new("Ikat ke akun")).clicked() {
+            let login = app.bind_choice.clone().unwrap();
+            app.message = bind(app, repo, &login, path);
+            app.refresh_repos();
+        }
+    });
+}
+
+fn branches_panel(app: &mut App, ui: &mut egui::Ui) {
+    let mut history = None;
+    let v = app.view.as_mut().unwrap();
+    egui::CollapsingHeader::new(format!("Branch ({})", v.branches.iter().filter(|b| !b.remote).count()))
+        .default_open(true)
+        .show(ui, |ui| {
+            let busy = v.busy();
+            let has_conflicts = !v.conflicts.is_empty();
+            egui::Grid::new("branches").striped(true).num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
+                for b in v.branches.clone() {
+                    let label = if b.current { format!("● {}", b.name) } else { b.name.clone() };
+                    let text = if b.current { egui::RichText::new(label).strong() } else { egui::RichText::new(label) };
+                    if ui.selectable_label(v.history_rev == b.name, text).on_hover_text("lihat riwayat branch ini").clicked() {
+                        history = Some(b.name.clone());
+                    }
+                    let sync = match (&b.upstream, b.ahead, b.behind) {
+                        _ if b.remote => "remote".to_string(),
+                        (None, ..) => "belum di-publish".into(),
+                        (Some(_), 0, 0) => "sinkron".into(),
+                        (Some(_), a, bh) => format!("↑{a} ↓{bh}"),
+                    };
+                    ui.label(sync);
+                    if !b.current && ui.add_enabled(!busy, egui::Button::new("Pindah")).clicked() {
+                        let n = b.name.clone();
+                        v.run("Pindah branch", move |p| gitops::switch(p, &n).map(|_| format!("Sekarang di branch {n}.")));
+                    } else if b.current {
+                        ui.label("aktif");
+                    }
+                    if !b.current && ui.add_enabled(!busy && !has_conflicts, egui::Button::new("Merge ke aktif")).clicked() {
+                        let n = b.name.clone();
+                        v.run("Merge", move |p| {
+                            Ok(match gitops::merge(p, &n)? {
+                                MergeOutcome::Merged => format!("{n} di-merge ke branch aktif."),
+                                MergeOutcome::UpToDate => "Sudah up to date.".into(),
+                                MergeOutcome::Conflicts(c) => format!("Merge konflik di {} file — lihat panel Branch.", c.len()),
+                            })
+                        });
+                    } else if b.current {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut v.new_branch).hint_text("nama branch baru").desired_width(200.0));
+                if ui.add_enabled(!busy && !v.new_branch.trim().is_empty(), egui::Button::new("Buat branch")).clicked() {
+                    let n = v.new_branch.trim().to_string();
+                    v.new_branch.clear();
+                    v.run("Buat branch", move |p| gitops::create_branch(p, &n).map(|_| format!("Branch {n} dibuat dan aktif.")));
+                }
+            });
+            if has_conflicts {
+                ui.colored_label(RED, format!("Merge konflik di: {}", v.conflicts.join(", ")));
+                ui.label("Selesaikan di editor, centang file-nya di bawah lalu commit — atau batalkan merge.");
+                if ui.add_enabled(!busy, egui::Button::new("Batalkan merge")).clicked() {
+                    v.run("Batalkan merge", |p| gitops::merge_abort(p).map(|_| "Merge dibatalkan.".into()));
+                }
+            }
+        });
+    if let Some(h) = history {
+        v.history_rev = h;
+        load_history(app);
+    }
+}
+
+fn changes_panel(app: &mut App, ui: &mut egui::Ui) {
+    let v = app.view.as_mut().unwrap();
+    egui::CollapsingHeader::new(format!("Perubahan ({})", v.changes.len())).default_open(true).show(ui, |ui| {
+        if v.changes.is_empty() {
+            ui.label("Tidak ada perubahan.");
+            return;
+        }
+        let mut open_diff = None;
+        egui::ScrollArea::vertical().id_salt("changes").max_height(180.0).show(ui, |ui| {
+            for f in v.changes.clone() {
+                ui.horizontal(|ui| {
+                    let mut on = v.checked.contains(&f.path);
+                    if ui.checkbox(&mut on, "").changed() {
+                        if on {
+                            v.checked.insert(f.path.clone());
+                        } else {
+                            v.checked.remove(&f.path);
+                        }
+                    }
+                    let kind = match (f.index, f.worktree) {
+                        ('?', _) => "baru",
+                        (_, 'D') | ('D', _) => "dihapus",
+                        ('A', _) => "baru",
+                        ('R', _) => "rename",
+                        _ if f.conflicted() => "konflik",
+                        _ => "diubah",
+                    };
+                    let color = if f.conflicted() { RED } else { ui.visuals().text_color() };
+                    let sel = v.selected_file.as_ref().is_some_and(|(p, _)| p == &f.path);
+                    if ui.selectable_label(sel, egui::RichText::new(format!("{}  ({kind})", f.path)).color(color)).clicked() {
+                        open_diff = Some((f.path.clone(), f.staged() && f.worktree == ' '));
+                    }
+                });
+            }
+        });
+        if let Some((p, staged)) = open_diff {
+            v.show_diff(p, staged);
+        }
+        if v.selected_file.is_some() {
+            egui::ScrollArea::both().id_salt("diff").max_height(260.0).show(ui, |ui| {
+                for line in v.diff.lines() {
+                    let color = if line.starts_with('+') && !line.starts_with("+++") {
+                        GREEN
+                    } else if line.starts_with('-') && !line.starts_with("---") {
+                        RED
+                    } else {
+                        ui.visuals().weak_text_color()
+                    };
+                    ui.label(egui::RichText::new(line).monospace().color(color));
+                }
+            });
+        }
+        ui.add(egui::TextEdit::multiline(&mut v.commit_msg).hint_text("Pesan commit").desired_rows(2).desired_width(f32::INFINITY));
+        let can = !v.busy() && !v.checked.is_empty() && !v.commit_msg.trim().is_empty();
+        let branch = v.branches.iter().find(|b| b.current).map(|b| b.name.clone()).unwrap_or_default();
+        if ui
+            .add_enabled(can, egui::Button::new(format!("Commit {} file ke {branch}", v.checked.len())))
+            .clicked()
+        {
+            let all: Vec<String> = v.changes.iter().map(|f| f.path.clone()).collect();
+            let picked: Vec<String> = v.checked.iter().cloned().collect();
+            let unpicked: Vec<String> = all.into_iter().filter(|p| !v.checked.contains(p)).collect();
+            let msg = v.commit_msg.clone();
+            v.commit_msg.clear();
+            v.run("Commit", move |p| {
+                // stage exactly the checked files
+                let staged: Vec<String> = gitops::status(p)?.into_iter().filter(|f| f.staged()).map(|f| f.path).collect();
+                let to_unstage: Vec<String> = staged.into_iter().filter(|s| unpicked.contains(s)).collect();
+                if !to_unstage.is_empty() {
+                    gitops::unstage(p, &to_unstage)?;
+                }
+                gitops::stage(p, &picked)?;
+                let h = gitops::commit(p, &msg)?;
+                Ok(format!("Commit {h} dibuat."))
+            });
+        }
+    });
+}
+
+fn history_panel(app: &mut App, ui: &mut egui::Ui) {
+    let rev = app.view.as_ref().map(|v| v.history_rev.clone()).unwrap_or_default();
+    let title = if rev == "HEAD" { "Riwayat commit (branch aktif)".to_string() } else { format!("Riwayat commit: {rev}") };
+    egui::CollapsingHeader::new(title).default_open(true).show(ui, |ui| {
+        if app.commits_job.busy() {
+            ui.spinner();
+            return;
+        }
         egui::Grid::new("commits").striped(true).num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
             for c in &app.commits {
                 let color = if c.matches { ui.visuals().text_color() } else { RED };
@@ -93,21 +384,15 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
-fn select(app: &mut App, i: usize) {
-    app.selected = Some(i);
-    app.commits.clear();
+pub fn select(app: &mut App, i: usize) {
     let r = &app.repos[i];
-    let expected = r
-        .account
-        .as_deref()
-        .and_then(|l| app.cfg.account(l))
-        .map(|a| a.email.clone())
-        .unwrap_or_default();
-    let path = r.path.clone();
-    app.commits_job = Pending::start(move || ghm::doctor::commits(&path, &expected, 100));
+    let expected = r.account.as_deref().and_then(|l| app.cfg.account(l)).map(|a| a.email.clone()).unwrap_or_default();
+    app.view = Some(RepoView::new(r.path.clone(), expected));
+    app.commits.clear();
+    load_history(app);
 }
 
-fn bind(app: &mut App, repo: &str, login: &str, path: &std::path::Path) -> String {
+fn bind(app: &mut App, repo: &str, login: &str, path: &Path) -> String {
     app.reload_config();
     let Some(acct) = app.cfg.account(login).cloned() else { return format!("Akun {login} tidak ada") };
     app.cfg.bind_repo(repo, &acct.login);
