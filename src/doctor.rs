@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 pub struct Check {
     pub label: String,
     pub ok: bool,
+    /// Shown but does not fail doctor (e.g. old commits, which are never rewritten).
+    pub warn: bool,
     pub detail: String,
 }
 
 fn check(label: impl Into<String>, ok: bool, detail: impl Into<String>) -> Check {
-    Check { label: label.into(), ok, detail: detail.into() }
+    Check { label: label.into(), ok, warn: false, detail: detail.into() }
 }
 
 #[derive(Debug, Clone)]
@@ -165,6 +167,17 @@ pub fn check_repo(cfg: &Config, path: &Path, tokens: &dyn TokenSource, api: &dyn
         } else {
             check("email commit", false, format!("{email}, seharusnya {} — jalankan ghm fix", acct.email))
         });
+        let recent = commits(path, &acct.email, 100);
+        let bad = recent.iter().filter(|c| !c.matches).count();
+        if bad > 0 {
+            let mut w = check(
+                "commit lama",
+                true,
+                format!("{bad} dari {} commit terakhir memakai email lain (tidak diubah)", recent.len()),
+            );
+            w.warn = true;
+            st.checks.push(w);
+        }
     }
     st
 }
@@ -209,8 +222,9 @@ pub fn render(accounts: &[Check], git: &[Check], repos: &[RepoStatus]) -> (Strin
         let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let acct = r.account.as_deref().map(|a| format!("→ {a}")).unwrap_or_default();
         let _ = writeln!(s, "  {} {:<22} {}", mark(r.ok()), name, acct);
-        for c in r.checks.iter().filter(|c| !c.ok) {
-            let _ = writeln!(s, "      ✗ {}: {}", c.label, c.detail);
+        for c in r.checks.iter().filter(|c| !c.ok || c.warn) {
+            let m = if c.ok { "!" } else { "✗" };
+            let _ = writeln!(s, "      {m} {}: {}", c.label, c.detail);
         }
     }
     (s, all)
@@ -284,6 +298,20 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].subject.as_str(), c[0].matches), ("fix typo", false));
         assert!(commits(&p, "OWNER@example.com", 100)[0].matches);
+    }
+
+    #[test]
+    fn doctor_warns_old_mismatched_commits() {
+        let d = tempfile::tempdir().unwrap();
+        let p = repo(d.path(), "old@example.com");
+        git(&p, &["commit", "-q", "--allow-empty", "-m", "old"]);
+        git(&p, &["config", "user.email", &cfg().accounts[0].email]);
+        let s = check_repo(&cfg(), &p, &Tok, &FakeApi { push: true });
+        assert!(s.ok(), "old commits must not fail doctor: {:?}", s.checks);
+        let w = s.checks.iter().find(|c| c.warn).expect("warning");
+        assert!(w.detail.contains("1 dari 1"), "{}", w.detail);
+        let (text, _) = render(&[], &[], &[s]);
+        assert!(text.contains("! commit lama"), "{text}");
     }
 
     #[test]

@@ -110,7 +110,7 @@ fn select(app: &mut App, i: usize) {
 fn bind(app: &mut App, repo: &str, login: &str, path: &std::path::Path) -> String {
     app.reload_config();
     let Some(acct) = app.cfg.account(login).cloned() else { return format!("Akun {login} tidak ada") };
-    app.cfg.repo_bindings.insert(repo.to_string(), acct.login.clone());
+    app.cfg.bind_repo(repo, &acct.login);
     if let Err(e) = app.cfg.save(&config_path()) {
         return format!("Gagal menyimpan: {e}");
     }

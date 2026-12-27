@@ -66,7 +66,10 @@ pub fn handle(
     let result = match (op, &resolved) {
         ("get", None) => {
             let what = repo.as_ref().map(|r| r.to_string()).unwrap_or_else(|| "repo ini".into());
-            errs.push(format!("ghm: tidak tahu akun untuk {what} — jalankan ghm bind <akun>"));
+            errs.push(format!(
+                "ghm: tidak tahu akun untuk {what} — jalankan ghm bind <akun> {what} (atau ghm bind-org <pemilik> <akun>)"
+            ));
+            out = "quit=1\n".into();
             "unknown_account"
         }
         ("get", Some((login, _))) => match tokens.token(login) {
@@ -76,6 +79,7 @@ pub fn handle(
             }
             Err(e) => {
                 errs.push(e.to_string());
+                out = "quit=1\n".into();
                 "no_token"
             }
         },
@@ -155,7 +159,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let log = d.path().join("a.jsonl");
         let (out, err) = handle("get", &input(None), &cfg(), &Fake(true), &log, "access");
-        assert!(out.is_empty());
+        assert_eq!(out, "quit=1\n");
         assert!(err.unwrap().contains("tidak tahu akun"));
         assert_eq!(last(&log).result, "unknown_account");
     }
@@ -165,8 +169,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let log = d.path().join("a.jsonl");
         let (out, err) = handle("get", &input(Some("stranger/x.git")), &cfg(), &Fake(true), &log, "fetch");
-        assert!(out.is_empty());
-        assert!(err.unwrap().contains("tidak tahu akun untuk stranger/x"));
+        assert_eq!(out, "quit=1\n");
+        let err = err.unwrap();
+        assert!(err.contains("tidak tahu akun untuk stranger/x"));
+        assert!(err.contains("ghm bind <akun> stranger/x"), "{err}");
         assert_eq!(last(&log).result, "unknown_account");
     }
 
@@ -175,7 +181,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let log = d.path().join("a.jsonl");
         let (out, err) = handle("get", &input(Some("Rilosupriyatno/p")), &cfg(), &Fake(false), &log, "fetch");
-        assert!(out.is_empty());
+        assert_eq!(out, "quit=1\n");
         assert!(err.unwrap().contains("belum login di gh"));
         assert_eq!(last(&log).result, "no_token");
     }

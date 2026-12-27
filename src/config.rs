@@ -51,6 +51,17 @@ impl Config {
         Ok(())
     }
 
+    /// Bind "owner/repo" to a login, replacing any binding that differs only in case.
+    pub fn bind_repo(&mut self, repo: &str, login: &str) {
+        self.repo_bindings.retain(|k, _| !k.eq_ignore_ascii_case(repo));
+        self.repo_bindings.insert(repo.to_string(), login.to_string());
+    }
+
+    pub fn bind_org(&mut self, org: &str, login: &str) {
+        self.org_bindings.retain(|k, _| !k.eq_ignore_ascii_case(org));
+        self.org_bindings.insert(org.to_string(), login.to_string());
+    }
+
     /// GitHub logins are case-insensitive.
     pub fn account(&self, login: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.login.eq_ignore_ascii_case(login))
@@ -110,6 +121,18 @@ mod tests {
         let c = Config::load(&dir.path().join("nope.toml")).unwrap();
         assert_eq!(c.scan_roots, vec!["~/Development".to_string()]);
         assert!(c.accounts.is_empty());
+    }
+
+    #[test]
+    fn rebinding_with_other_case_replaces() {
+        let mut c = sample();
+        c.bind_org("Acme", "A");
+        c.bind_org("acme", "B");
+        assert_eq!(c.org_bindings.len(), 1);
+        assert_eq!(c.org_bindings.get("acme").map(String::as_str), Some("B"));
+        c.bind_repo("ACME/X", "B");
+        assert_eq!(c.repo_bindings.len(), 1);
+        assert_eq!(c.repo_bindings.get("ACME/X").map(String::as_str), Some("B"));
     }
 
     #[test]

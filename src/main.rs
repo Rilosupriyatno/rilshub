@@ -27,8 +27,8 @@ enum Cmd {
     Login,
     /// Hapus akun
     Logout { login: String },
-    /// Ikat repo di folder ini ke akun
-    Bind { login: String },
+    /// Ikat repo ke akun (repo di folder ini, atau owner/repo sebelum clone)
+    Bind { login: String, repo: Option<String> },
     /// Ikat organisasi ke akun
     BindOrg { org: String, login: String },
     /// Atur nama/email commit repo ini sesuai akunnya
@@ -62,7 +62,17 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Cmd::Credential { op }) => {
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input)?;
-            let cfg = Config::load(&config_path())?;
+            let cfg = match Config::load(&config_path()) {
+                Ok(c) => c,
+                Err(e) => {
+                    // stop git instead of letting it fall back to another account
+                    if op == "get" {
+                        print!("quit=1\n");
+                    }
+                    eprintln!("ghm: pengaturan rusak ({}): {e:#}", config_path().display());
+                    return Ok(ExitCode::SUCCESS);
+                }
+            };
             let git_op = ghm::credential::detect_op();
             let (out, err) =
                 ghm::credential::handle(&op, &input, &cfg, &ghm::tokens::GhCli, &log_path(), &git_op);
@@ -94,8 +104,8 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             cmd::logout(&login)?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Cmd::Bind { login }) => {
-            cmd::bind(&login)?;
+        Some(Cmd::Bind { login, repo }) => {
+            cmd::bind(&login, repo.as_deref())?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::BindOrg { org, login }) => {

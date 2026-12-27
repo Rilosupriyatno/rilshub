@@ -144,7 +144,8 @@ pub fn run_in_terminal(args: &str) -> anyhow::Result<()> {
         "tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate",
         cmd.replace('\\', "\\\\").replace('"', "\\\"")
     );
-    std::process::Command::new("osascript").args(["-e", &script]).status()?;
+    // spawn, never wait: the automation-permission prompt would freeze the window
+    std::process::Command::new("osascript").args(["-e", &script]).spawn()?;
     Ok(())
 }
 

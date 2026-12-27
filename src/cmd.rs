@@ -3,7 +3,7 @@ use anyhow::{Context, bail};
 use ghm::config::{Account, Config, config_dir, config_path};
 use ghm::identity::{fix_repo, identity_file};
 use ghm::resolve::{repo_of_dir, resolve};
-use ghm::setup::{self, RealGit, gh_accounts, includeif_key, is_ghm_helper, keychain_github_accounts};
+use ghm::setup::{self, RealGit, gh_accounts, includeif_keys, is_ghm_helper, keychain_github_accounts};
 use ghm::tokens::{GhCli, TokenSource};
 use std::io::Write;
 use std::process::Command;
@@ -28,17 +28,16 @@ fn import_gh_accounts(cfg: &mut Config) -> anyhow::Result<()> {
             continue;
         }
         let tok = GhCli.token(&login)?;
-        let o = Command::new("gh")
+        let o = Command::new(ghm::tokens::gh_bin())
             .args(["api", "user", "--jq", "[.login, (.name // .login), (.id|tostring)] | join(\"\\n\")"])
             .env("GH_TOKEN", &tok)
             .output()?;
         let info = String::from_utf8_lossy(&o.stdout);
-        let mut l = info.lines();
-        let (real_login, name, id) = (
-            l.next().unwrap_or(&login).to_string(),
-            l.next().unwrap_or(&login).to_string(),
-            l.next().unwrap_or("0").to_string(),
-        );
+        let l: Vec<&str> = info.lines().collect();
+        if !o.status.success() || l.len() != 3 || !l[0].eq_ignore_ascii_case(&login) {
+            bail!("data akun {login} tidak bisa dibaca dari GitHub (token kedaluwarsa atau offline?) — coba `gh auth refresh` lalu ulangi");
+        }
+        let (real_login, name, id) = (l[0].to_string(), l[1].to_string(), l[2].to_string());
         let noreply = format!("{id}+{real_login}@users.noreply.github.com");
         let email = prompt(&format!("Email commit untuk akun {real_login}"), &noreply)?;
         println!("  + akun {real_login} <{email}>");
@@ -89,7 +88,7 @@ fn installed() -> bool {
 }
 
 pub fn login() -> anyhow::Result<()> {
-    let st = Command::new("gh")
+    let st = Command::new(ghm::tokens::gh_bin())
         .args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"])
         .status()
         .context("gh tidak bisa dijalankan")?;
@@ -110,12 +109,24 @@ pub fn logout(login: &str) -> anyhow::Result<()> {
     use ghm::setup::Git;
     let mut cfg = load()?;
     let Some(a) = cfg.account(login).cloned() else { bail!("akun {login} tidak ada") };
-    let _ = Command::new("gh").args(["auth", "logout", "--hostname", "github.com", "--user", &a.login]).status();
+    let ans = prompt(&format!("Hapus akun {} dari ghm dan gh (token dicabut)? ketik ya", a.login), "tidak")?;
+    if ans != "ya" {
+        println!("Dibatalkan.");
+        return Ok(());
+    }
+    let st = Command::new(ghm::tokens::gh_bin())
+        .args(["auth", "logout", "--hostname", "github.com", "--user", &a.login])
+        .status()?;
+    if !st.success() {
+        bail!("gh auth logout gagal — akun {} tidak dihapus", a.login);
+    }
     cfg.accounts.retain(|x| x.login != a.login);
     cfg.repo_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
     cfg.org_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
     cfg.save(&config_path())?;
-    RealGit.unset_all(&includeif_key(&a.login))?;
+    for k in includeif_keys(&a.login) {
+        RealGit.unset_all(&k)?;
+    }
     let _ = std::fs::remove_file(identity_file(&config_dir(), &a.login));
     println!("Akun {} dihapus.", a.login);
     Ok(())
@@ -125,13 +136,20 @@ fn cwd_repo() -> anyhow::Result<ghm::resolve::RepoId> {
     repo_of_dir(&std::env::current_dir()?).context("folder ini bukan repo GitHub (remote origin)")
 }
 
-pub fn bind(login: &str) -> anyhow::Result<()> {
+/// `repo` given → bind that "owner/repo" (works before the first clone);
+/// otherwise bind the repo in the current folder and set its identity.
+pub fn bind(login: &str, repo: Option<&str>) -> anyhow::Result<()> {
     let mut cfg = load()?;
     let a = cfg.account(login).cloned().with_context(|| format!("akun {login} tidak ada — ghm accounts"))?;
-    let repo = cwd_repo()?;
-    cfg.repo_bindings.insert(repo.to_string(), a.login.clone());
+    let (repo, here) = match repo {
+        Some(r) => (ghm::resolve::parse_repo(r).with_context(|| format!("{r} bukan owner/repo"))?, false),
+        None => (cwd_repo()?, true),
+    };
+    cfg.bind_repo(&repo.to_string(), &a.login);
     cfg.save(&config_path())?;
-    fix_repo(&std::env::current_dir()?, &a)?;
+    if here {
+        fix_repo(&std::env::current_dir()?, &a)?;
+    }
     println!("{repo} → {} ({})", a.login, a.email);
     Ok(())
 }
@@ -139,7 +157,7 @@ pub fn bind(login: &str) -> anyhow::Result<()> {
 pub fn bind_org(org: &str, login: &str) -> anyhow::Result<()> {
     let mut cfg = load()?;
     let a = cfg.account(login).cloned().with_context(|| format!("akun {login} tidak ada — ghm accounts"))?;
-    cfg.org_bindings.insert(org.to_string(), a.login.clone());
+    cfg.bind_org(org, &a.login);
     cfg.save(&config_path())?;
     println!("Organisasi {org} → {}. Jalankan `ghm fix` di tiap repo organisasi ini.", a.login);
     Ok(())
@@ -196,7 +214,7 @@ pub fn gh(as_login: Option<&str>, args: &[String]) -> anyhow::Result<std::proces
         }
     };
     log(Some(&login), "given");
-    let st = Command::new("gh").args(args).env("GH_TOKEN", tok).status().context("gh tidak bisa dijalankan")?;
+    let st = Command::new(ghm::tokens::gh_bin()).args(args).env("GH_TOKEN", tok).status().context("gh tidak bisa dijalankan")?;
     Ok(std::process::ExitCode::from(st.code().unwrap_or(1).clamp(0, 255) as u8))
 }
 

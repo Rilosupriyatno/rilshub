@@ -61,13 +61,29 @@ pub fn is_ghm_helper(v: &str) -> bool {
     v.ends_with("ghm credential")
 }
 
-pub fn includeif_key(login: &str) -> String {
-    format!("includeIf.hasconfig:remote.*.url:https://github.com/{login}/**.path")
+/// git's `hasconfig` glob is case-sensitive, so cover the login as typed, lowercased,
+/// and URLs with userinfo (`https://user@github.com/...`).
+pub fn includeif_keys(login: &str) -> Vec<String> {
+    let mut owners = vec![login.to_string()];
+    if login.to_ascii_lowercase() != login {
+        owners.push(login.to_ascii_lowercase());
+    }
+    let mut keys = Vec::new();
+    for o in &owners {
+        for prefix in ["https://", "https://*@"] {
+            keys.push(format!("includeIf.hasconfig:remote.*.url:{prefix}github.com/{o}/**.path"));
+        }
+    }
+    keys
 }
 
 /// Point git at ghm and add per-account identity includes. Idempotent.
 /// `dir` is the ghm config dir (identity files and backup.toml live there).
 pub fn setup(cfg: &Config, git: &dyn Git, ghm_exe: &Path, dir: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !cfg.accounts.is_empty(),
+        "belum ada akun — login dulu dengan `gh auth login`, lalu jalankan ghm setup lagi"
+    );
     std::fs::create_dir_all(dir)?;
     let ours = format!("!{} credential", ghm_exe.display());
     let current = git.get_all(HELPER_KEY);
@@ -86,7 +102,9 @@ pub fn setup(cfg: &Config, git: &dyn Git, ghm_exe: &Path, dir: &Path) -> anyhow:
         let f = identity_file(dir, &acct.login);
         std::fs::create_dir_all(f.parent().unwrap())?;
         std::fs::write(&f, identity_contents(acct))?;
-        set_single(git, &includeif_key(&acct.login), &f.display().to_string())?;
+        for k in includeif_keys(&acct.login) {
+            set_single(git, &k, &f.display().to_string())?;
+        }
     }
     Ok(())
 }
@@ -106,14 +124,28 @@ pub fn uninstall(git: &dyn Git, dir: &Path) -> anyhow::Result<()> {
         Ok(s) => Some(toml::from_str(&s)?),
         Err(_) => None,
     };
-    git.unset_all(HELPER_KEY)?;
-    for h in saved.iter().flat_map(|b| &b.helpers) {
-        git.add(HELPER_KEY, h)?;
+    match &saved {
+        Some(b) => {
+            git.unset_all(HELPER_KEY)?;
+            for h in &b.helpers {
+                git.add(HELPER_KEY, h)?;
+            }
+        }
+        // no backup: only drop ghm's own entries, never the user's helpers
+        None => {
+            let current = git.get_all(HELPER_KEY);
+            if current.iter().any(|v| is_ghm_helper(v)) {
+                git.unset_all(HELPER_KEY)?;
+                for h in current.iter().filter(|v| !is_ghm_helper(v) && !v.is_empty()) {
+                    git.add(HELPER_KEY, h)?;
+                }
+            }
+        }
     }
     git.unset_all(HTTPPATH_KEY)?;
     let id_dir = dir.join("identity").display().to_string();
     for (k, v) in git.list() {
-        if k.to_ascii_lowercase().starts_with("includeif.hasconfig:remote.*.url:https://github.com/")
+        if k.to_ascii_lowercase().starts_with("includeif.hasconfig:remote.*.url:https://")
             && v.starts_with(&id_dir)
         {
             git.unset_all(&k)?;
@@ -137,7 +169,7 @@ pub fn parse_gh_status(text: &str) -> Vec<String> {
 
 /// Accounts gh knows about.
 pub fn gh_accounts() -> Vec<String> {
-    let Ok(o) = Command::new("gh").args(["auth", "status", "--hostname", "github.com"]).output() else {
+    let Ok(o) = Command::new(crate::tokens::gh_bin()).args(["auth", "status", "--hostname", "github.com"]).output() else {
         return Vec::new();
     };
     // gh prints status on stdout or stderr depending on version
@@ -244,9 +276,9 @@ mod tests {
         let g = git_with_gh();
         setup(&cfg(), &g, Path::new("/x/ghm"), d.path()).unwrap();
         let f = identity_file(d.path(), "Rilosupriyatno");
-        assert!(std::fs::read_to_string(&f).unwrap().contains("email = rilobahtiar21@gmail.com"));
-        assert_eq!(g.get_all(&includeif_key("Rilosupriyatno")), [f.display().to_string()]);
-        assert_eq!(g.get_all(&includeif_key("iomedia212000-web")).len(), 1);
+        assert!(std::fs::read_to_string(&f).unwrap().contains("email = \"rilobahtiar21@gmail.com\""));
+        assert_eq!(g.get_all(&includeif_keys("Rilosupriyatno")[0]), [f.display().to_string()]);
+        assert_eq!(g.get_all(&includeif_keys("iomedia212000-web")[0]).len(), 1);
     }
 
     #[test]
@@ -269,8 +301,42 @@ mod tests {
         uninstall(&g, d.path()).unwrap();
         assert_eq!(g.get_all(HELPER_KEY), ["", GH]);
         assert!(g.get_all(HTTPPATH_KEY).is_empty());
-        assert!(g.get_all(&includeif_key("Rilosupriyatno")).is_empty());
+        assert!(g.get_all(&includeif_keys("Rilosupriyatno")[0]).is_empty());
         assert_eq!(g.get_all("user.email"), ["rilobahtiar21@gmail.com"]);
+    }
+
+    #[test]
+    fn uninstall_without_backup_keeps_foreign_helper() {
+        let d = tempfile::tempdir().unwrap();
+        let g = git_with_gh();
+        uninstall(&g, d.path()).unwrap();
+        assert_eq!(g.get_all(HELPER_KEY), ["", GH]);
+    }
+
+    #[test]
+    fn setup_refuses_without_accounts() {
+        let d = tempfile::tempdir().unwrap();
+        let g = git_with_gh();
+        assert!(setup(&Config::default(), &g, Path::new("/x/ghm"), d.path()).is_err());
+        assert_eq!(g.get_all(HELPER_KEY), ["", GH]);
+    }
+
+    #[test]
+    fn includeif_covers_lowercase_and_userinfo() {
+        let keys = includeif_keys("Rilosupriyatno");
+        assert!(keys.contains(&"includeIf.hasconfig:remote.*.url:https://github.com/Rilosupriyatno/**.path".to_string()));
+        assert!(keys.contains(&"includeIf.hasconfig:remote.*.url:https://github.com/rilosupriyatno/**.path".to_string()));
+        assert!(keys.contains(&"includeIf.hasconfig:remote.*.url:https://*@github.com/Rilosupriyatno/**.path".to_string()));
+        let d = tempfile::tempdir().unwrap();
+        let g = git_with_gh();
+        setup(&cfg(), &g, Path::new("/x/ghm"), d.path()).unwrap();
+        for k in &keys {
+            assert_eq!(g.get_all(k).len(), 1, "{k}");
+        }
+        uninstall(&g, d.path()).unwrap();
+        for k in &keys {
+            assert!(g.get_all(k).is_empty(), "{k}");
+        }
     }
 
     #[test]

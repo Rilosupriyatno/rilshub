@@ -41,7 +41,7 @@ pub fn parse_repo(s: &str) -> Option<RepoId> {
             return None;
         }
         path
-    } else if s.contains("://") {
+    } else if s.contains("://") || s.contains(':') || s.starts_with('/') {
         return None;
     } else {
         s
@@ -106,6 +106,8 @@ mod tests {
         assert_eq!(parse_repo("https://github.com"), None);
         assert_eq!(parse_repo("https://github.com/onlyowner"), None);
         assert_eq!(parse_repo("https://gitlab.com/a/b"), None);
+        assert_eq!(parse_repo("git@gitlab.com:a/b.git"), None);
+        assert_eq!(parse_repo("/Users/me/repos/x"), None);
     }
 
     #[test]
