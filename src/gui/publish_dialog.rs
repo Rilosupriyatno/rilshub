@@ -7,9 +7,13 @@ pub struct PublishDialog {
     dir: String,
     account: Option<String>,
     name: String,
+    /// README heading, e.g. "RilsHub"
+    title: String,
     description: String,
     private: bool,
     readme: String,
+    /// one feature per line, goes into the README's Fitur section
+    features: String,
     /// folder already has a README.md
     has_readme: bool,
     replace_readme: bool,
@@ -23,9 +27,11 @@ impl PublishDialog {
             dir: dir.map(|p| p.display().to_string()).unwrap_or_default(),
             account: app.cfg.accounts.first().map(|a| a.login.clone()),
             name: String::new(),
+            title: String::new(),
             description: String::new(),
             private: true,
             readme: String::new(),
+            features: String::new(),
             has_readme: false,
             replace_readme: false,
             job: Pending::idle(),
@@ -42,6 +48,7 @@ impl PublishDialog {
             return;
         }
         let info = ghm::readme::detect(&dir);
+        self.title = info.title.clone();
         self.name = info.name.chars().map(|c| if valid_name(&c.to_string()) { c } else { '-' }).collect();
         self.description = info.description.clone();
         self.has_readme = dir.join("README.md").exists();
@@ -52,7 +59,9 @@ impl PublishDialog {
         let dir = expand_tilde(self.dir.trim());
         let mut info = ghm::readme::detect(&dir);
         info.name = self.name.clone();
+        info.title = if self.title.trim().is_empty() { self.name.clone() } else { self.title.trim().to_string() };
         info.description = self.description.clone();
+        info.features = self.features.lines().map(|l| l.trim().trim_start_matches(['-', '*']).trim().to_string()).filter(|l| !l.is_empty()).collect();
         let owner = self.account.clone().unwrap_or_default();
         self.readme = ghm::readme::generate(&info, &format!("{owner}/{}", self.name));
     }
@@ -99,6 +108,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) -> bool {
             ui.end_row();
             ui.label("Deskripsi:");
             ui.add(egui::TextEdit::singleline(&mut d.description).desired_width(360.0));
+            ui.end_row();
+            ui.label("Judul README:");
+            ui.add(egui::TextEdit::singleline(&mut d.title).desired_width(360.0));
+            ui.end_row();
+            ui.label("Fitur:");
+            ui.add(egui::TextEdit::multiline(&mut d.features).desired_rows(3).desired_width(360.0).hint_text("satu fitur per baris — masuk ke bagian Fitur"));
             ui.end_row();
             ui.label("Visibilitas:");
             ui.horizontal(|ui| {
