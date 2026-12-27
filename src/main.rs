@@ -4,6 +4,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 mod cmd;
+mod gui;
 
 #[derive(Parser)]
 #[command(name = "ghm", version, about = "Banyak akun GitHub, otomatis per repo")]
@@ -32,6 +33,8 @@ enum Cmd {
     BindOrg { org: String, login: String },
     /// Atur nama/email commit repo ini sesuai akunnya
     Fix,
+    /// Buka jendela ghm (sama dengan tanpa argumen)
+    Gui,
     /// Periksa akun, pengaturan git, dan semua repo
     Doctor,
     /// Jalankan gh dengan akun repo ini (atau --as <akun>)
@@ -105,9 +108,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Some(Cmd::Gh { as_login, args }) => cmd::gh(as_login.as_deref(), &args),
         Some(Cmd::Doctor) => cmd::doctor(),
-        None => {
-            eprintln!("GUI belum tersedia");
-            Ok(ExitCode::FAILURE)
+        Some(Cmd::Gui) | None => {
+            gui::run()?;
+            Ok(ExitCode::SUCCESS)
         }
     }
 }
