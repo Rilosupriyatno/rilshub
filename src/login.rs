@@ -60,9 +60,21 @@ pub fn new_logins(gh: &[String], known: &[String]) -> Vec<String> {
     gh.iter().filter(|g| !known.iter().any(|k| k.eq_ignore_ascii_case(g))).cloned().collect()
 }
 
+/// The OAuth scope GitHub said the token lacks, from a git/gh error message.
+pub fn missing_scope(err: &str) -> Option<&'static str> {
+    err.contains("without `workflow` scope").then_some("workflow")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_missing_scope_in_push_error() {
+        let e = "Push gagal: ! [remote rejected] b -> b (refusing to allow an OAuth App to create or update workflow `.github/workflows/ci.yml` without `workflow` scope)";
+        assert_eq!(missing_scope(e), Some("workflow"));
+        assert_eq!(missing_scope("Push gagal: rejected (non-fast-forward)"), None);
+    }
 
     #[test]
     fn device_code_from_gh_line() {

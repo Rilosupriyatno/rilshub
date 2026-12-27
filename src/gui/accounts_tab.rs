@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 pub enum LoginFlow {
     Idle,
     Waiting {
+        /// Some(login) when only granting a scope to an existing account
+        refresh: Option<String>,
         code: Arc<Mutex<Option<String>>>,
         pid: Arc<Mutex<Option<u32>>>,
         result: Pending<Result<Vec<GhUser>, String>>,
@@ -18,14 +20,28 @@ pub enum LoginFlow {
 }
 
 fn start_login() -> LoginFlow {
+    let args = ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key", "--scopes", "workflow"];
+    start_gh_flow(args.iter().map(|s| s.to_string()).collect(), None)
+}
+
+/// Grant `scope` to an account that is already logged in (same in-window code flow as login).
+pub fn start_refresh(login: &str, scope: &str) -> LoginFlow {
+    // `gh auth refresh` only touches the active account; logging the same account in again
+    // with the scope replaces just its token and leaves the other accounts alone
+    let args = ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key", "--scopes", scope];
+    start_gh_flow(args.iter().map(|s| s.to_string()).collect(), Some(login.to_string()))
+}
+
+fn start_gh_flow(args: Vec<String>, refresh: Option<String>) -> LoginFlow {
     let code = Arc::new(Mutex::new(None));
     let pid = Arc::new(Mutex::new(None));
     let (c2, p2) = (code.clone(), pid.clone());
+    let is_refresh = refresh.is_some();
     let result = Pending::start(move || -> Result<Vec<GhUser>, String> {
         // compare against gh, not the ghm config: an account can be in the config but not yet in gh
         let known = ghm::setup::gh_accounts();
         let mut child = Command::new(ghm::tokens::gh_bin())
-            .args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key", "--scopes", "workflow"])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -46,13 +62,16 @@ fn start_login() -> LoginFlow {
         if !st.success() {
             return Err(format!("login gagal atau dibatalkan: {last}"));
         }
+        if is_refresh {
+            return Ok(Vec::new());
+        }
         let fresh = new_logins(&ghm::setup::gh_accounts(), &known);
         if fresh.is_empty() {
             return Err("akun ini sudah login sebelumnya — di browser, login dulu sebagai akun yang lain".into());
         }
         fresh.iter().map(|l| fetch_user(l).map_err(|e| e.to_string())).collect()
     });
-    LoginFlow::Waiting { code, pid, result }
+    LoginFlow::Waiting { refresh, code, pid, result }
 }
 
 fn save_accounts(app: &mut App, users: &[GhUser], emails: &[String]) -> String {
@@ -67,21 +86,34 @@ fn save_accounts(app: &mut App, users: &[GhUser], emails: &[String]) -> String {
     if let Err(e) = app.cfg.save(&config_path()) {
         return format!("Gagal menyimpan: {e}");
     }
-    // gh login may have changed git's helper; put ghm back and add identity rules
-    let exe = std::env::current_exe().and_then(|p| p.canonicalize());
-    match exe.map_err(anyhow::Error::from).and_then(|x| ghm::setup::setup(&app.cfg, &ghm::setup::RealGit, &x, &config_dir())) {
+    match restore_git_setup(app) {
         Ok(()) => format!("Akun {} ditambahkan.", users.iter().map(|u| u.login.as_str()).collect::<Vec<_>>().join(", ")),
         Err(e) => format!("Akun disimpan, tapi pengaturan git gagal: {e}"),
     }
 }
 
-fn login_panel(app: &mut App, ui: &mut egui::Ui) {
+/// gh login may have changed git's helper; put ghm back and (re)write identity rules.
+fn restore_git_setup(app: &App) -> anyhow::Result<()> {
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize())?;
+    ghm::setup::setup(&app.cfg, &ghm::setup::RealGit, &exe, &config_dir())
+}
+
+pub fn login_panel(app: &mut App, ui: &mut egui::Ui) {
     let mut next = None;
     match &mut app.login {
         LoginFlow::Idle => {}
-        LoginFlow::Waiting { code, pid, result } => {
+        LoginFlow::Waiting { refresh, code, pid, result } => {
             if let Some(r) = result.poll() {
                 next = Some(match r {
+                    Ok(_) if refresh.is_some() => {
+                        let login = refresh.clone().unwrap_or_default();
+                        app.message = match restore_git_setup(app) {
+                            Ok(()) => format!("Izin diberikan untuk {login}. Silakan ulangi Push."),
+                            Err(e) => format!("Izin diberikan, tapi pengaturan git gagal: {e}"),
+                        };
+                        app.refresh_accounts();
+                        LoginFlow::Idle
+                    }
                     Ok(users) => {
                         let emails = users
                             .iter()
@@ -96,7 +128,10 @@ fn login_panel(app: &mut App, ui: &mut egui::Ui) {
                 });
             } else {
                 ui.group(|ui| {
-                    ui.strong("Tambah akun GitHub");
+                    match refresh {
+                        Some(l) => ui.strong(format!("Beri izin tambahan untuk {l}")),
+                        None => ui.strong("Tambah akun GitHub"),
+                    };
                     match code.lock().unwrap().clone() {
                         None => {
                             ui.horizontal(|ui| {
@@ -105,7 +140,10 @@ fn login_panel(app: &mut App, ui: &mut egui::Ui) {
                             });
                         }
                         Some(c) => {
-                            ui.label("1. Pastikan di browser kamu sedang login sebagai akun yang ingin ditambahkan.");
+                            ui.label(match refresh {
+                                Some(l) => format!("1. Pastikan di browser kamu sedang login sebagai {l}."),
+                                None => "1. Pastikan di browser kamu sedang login sebagai akun yang ingin ditambahkan.".into(),
+                            });
                             ui.label("2. Masukkan kode ini di halaman GitHub:");
                             ui.label(egui::RichText::new(&c).size(32.0).monospace().strong());
                             ui.horizontal(|ui| {

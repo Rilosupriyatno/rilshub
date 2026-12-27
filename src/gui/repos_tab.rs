@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 /// Live state of the selected repo; every git call runs on a worker thread.
 pub struct RepoView {
     pub path: PathBuf,
+    /// a scope GitHub said the account lacks on the last operation (e.g. workflow)
+    pub needs_scope: Option<&'static str>,
     pub branches: Vec<Branch>,
     pub changes: Vec<FileChange>,
     pub checked: BTreeSet<String>,
@@ -30,6 +32,7 @@ impl RepoView {
     fn new(path: PathBuf) -> Self {
         let mut v = RepoView {
             path,
+            needs_scope: None,
             branches: Vec::new(),
             changes: Vec::new(),
             checked: BTreeSet::new(),
@@ -93,6 +96,7 @@ pub fn poll(app: &mut App) {
             v.diff = d;
         }
         if let Some(r) = v.op.poll() {
+            v.needs_scope = r.as_ref().err().and_then(|e| ghm::login::missing_scope(e));
             app.message = match r {
                 Ok(m) => m,
                 Err(e) => format!("{} gagal: {e}", v.op_name),
@@ -155,12 +159,41 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     }
     egui::ScrollArea::vertical().id_salt("repo_main").auto_shrink(false).show(ui, |ui| {
         header(app, ui);
+        scope_panel(app, ui);
         ui.separator();
         branches_panel(app, ui);
         ui.separator();
         changes_panel(app, ui);
         ui.separator();
         history_panel(app, ui);
+    });
+}
+
+/// GitHub refused for lack of a permission: explain it and grant it right here.
+fn scope_panel(app: &mut App, ui: &mut egui::Ui) {
+    if !matches!(app.login, super::accounts_tab::LoginFlow::Idle) {
+        super::accounts_tab::login_panel(app, ui);
+        return;
+    }
+    let Some(v) = &app.view else { return };
+    let Some(scope) = v.needs_scope else { return };
+    let account = app.repos.iter().find(|r| r.path == v.path).and_then(|r| r.account.clone());
+    ui.group(|ui| {
+        ui.colored_label(RED, format!("GitHub menolak: akun belum punya izin \"{scope}\"."));
+        ui.label("Izin ini dibutuhkan untuk mengubah file .github/workflows (GitHub Actions). Cukup diberikan sekali.");
+        match account {
+            Some(login) => {
+                if ui.button(format!("Beri izin {scope} untuk {login}…")).clicked() {
+                    app.login = super::accounts_tab::start_refresh(&login, scope);
+                    if let Some(v) = app.view.as_mut() {
+                        v.needs_scope = None;
+                    }
+                }
+            }
+            None => {
+                ui.label("Repo ini belum terhubung ke akun. Klik Periksa ulang dulu.");
+            }
+        }
     });
 }
 
