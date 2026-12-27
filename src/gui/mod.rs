@@ -188,11 +188,11 @@ fn add_symbol_font(ctx: &egui::Context) {
 
 pub fn run() -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("ghm"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("RilsHub"),
         ..Default::default()
     };
     eframe::run_native(
-        "ghm",
+        "RilsHub",
         opts,
         Box::new(|cc| {
             add_symbol_font(&cc.egui_ctx);
