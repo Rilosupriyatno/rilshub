@@ -23,25 +23,12 @@ fn prompt(q: &str, default: &str) -> anyhow::Result<String> {
 
 /// Add every gh account that is not yet in the config (asks for the commit email).
 fn import_gh_accounts(cfg: &mut Config) -> anyhow::Result<()> {
-    for login in gh_accounts() {
-        if cfg.account(&login).is_some() {
-            continue;
-        }
-        let tok = GhCli.token(&login)?;
-        let o = Command::new(ghm::tokens::gh_bin())
-            .args(["api", "user", "--jq", "[.login, (.name // .login), (.id|tostring)] | join(\"\\n\")"])
-            .env("GH_TOKEN", &tok)
-            .output()?;
-        let info = String::from_utf8_lossy(&o.stdout);
-        let l: Vec<&str> = info.lines().collect();
-        if !o.status.success() || l.len() != 3 || !l[0].eq_ignore_ascii_case(&login) {
-            bail!("data akun {login} tidak bisa dibaca dari GitHub (token kedaluwarsa atau offline?) — coba `gh auth refresh` lalu ulangi");
-        }
-        let (real_login, name, id) = (l[0].to_string(), l[1].to_string(), l[2].to_string());
-        let noreply = format!("{id}+{real_login}@users.noreply.github.com");
-        let email = prompt(&format!("Email commit untuk akun {real_login}"), &noreply)?;
-        println!("  + akun {real_login} <{email}>");
-        cfg.accounts.push(Account { login: real_login, name, email });
+    let known: Vec<String> = cfg.accounts.iter().map(|a| a.login.clone()).collect();
+    for login in ghm::login::new_logins(&gh_accounts(), &known) {
+        let u = ghm::login::fetch_user(&login)?;
+        let email = prompt(&format!("Email commit untuk akun {}", u.login), &u.noreply_email())?;
+        println!("  + akun {} <{email}>", u.login);
+        cfg.accounts.push(Account { login: u.login, name: u.name, email });
     }
     Ok(())
 }

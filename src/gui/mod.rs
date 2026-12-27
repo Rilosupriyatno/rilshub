@@ -64,6 +64,7 @@ pub struct App {
     // accounts
     pub account_checks: Vec<Check>,
     pub accounts_job: Pending<Vec<Check>>,
+    pub login: accounts_tab::LoginFlow,
 }
 
 impl App {
@@ -85,6 +86,7 @@ impl App {
             bind_choice: None,
             account_checks: Vec::new(),
             accounts_job: Pending::idle(),
+            login: accounts_tab::LoginFlow::Idle,
         };
         app.refresh_repos();
         app.refresh_accounts();
