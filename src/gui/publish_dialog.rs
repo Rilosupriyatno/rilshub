@@ -59,6 +59,7 @@ impl PublishDialog {
         let dir = expand_tilde(self.dir.trim());
         let mut info = ghm::readme::detect(&dir);
         info.name = self.name.clone();
+        info.private = self.private;
         info.title = if self.title.trim().is_empty() { self.name.clone() } else { self.title.trim().to_string() };
         info.description = self.description.clone();
         info.features = self.features.lines().map(|l| l.trim().trim_start_matches(['-', '*']).trim().to_string()).filter(|l| !l.is_empty()).collect();
@@ -116,10 +117,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) -> bool {
             ui.add(egui::TextEdit::multiline(&mut d.features).desired_rows(3).desired_width(360.0).hint_text("satu fitur per baris — masuk ke bagian Fitur"));
             ui.end_row();
             ui.label("Visibilitas:");
+            let was = d.private;
             ui.horizontal(|ui| {
                 ui.radio_value(&mut d.private, true, "🔒 Private");
                 ui.radio_value(&mut d.private, false, "Public");
             });
+            if d.private != was {
+                d.regenerate();
+            }
             ui.end_row();
         });
         ui.separator();

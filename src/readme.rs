@@ -16,6 +16,15 @@ pub struct ProjectInfo {
     /// bullet list supplied by the user in the publish dialog
     pub features: Vec<String>,
     pub prereq: Vec<String>,
+    pub version: Option<String>,
+    pub screenshot: Option<String>,
+    /// (path, title) of markdown docs under docs/
+    pub docs: Vec<(String, String)>,
+    /// (command, description) — clap subcommands or package scripts
+    pub commands: Vec<(String, String)>,
+    pub has_security: bool,
+    /// private repos get no public-only badges (stars, contributors, last commit)
+    pub private: bool,
     /// project logo path relative to the repo root
     pub logo: Option<String>,
     /// main libraries, in manifest order
@@ -36,6 +45,82 @@ fn yaml_field(src: &str, key: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// `/// doc` + variant lines of the first `#[derive(Subcommand)]` enum.
+fn clap_commands(src: &str, exe: &str) -> Vec<(String, String)> {
+    let Some(start) = src.find("#[derive(Subcommand)]") else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut doc = String::new();
+    let mut depth = 0i32;
+    for line in src[start..].lines().skip_while(|l| !l.contains("enum ")).skip(1) {
+        let t = line.trim();
+        if depth == 0 && t == "}" {
+            break;
+        }
+        if depth == 0 {
+            if let Some(d) = t.strip_prefix("///") {
+                doc = d.trim().to_string();
+            } else if t.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                let name: String = t.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                let mut kebab = String::new();
+                for (n, c) in name.chars().enumerate() {
+                    if c.is_ascii_uppercase() && n > 0 {
+                        kebab.push('-');
+                    }
+                    kebab.push(c.to_ascii_lowercase());
+                }
+                out.push((format!("{exe} {kebab}"), std::mem::take(&mut doc)));
+            }
+        }
+        depth += t.matches('{').count() as i32 - t.matches('}').count() as i32;
+    }
+    out
+}
+
+fn find_screenshot(dir: &Path) -> Option<String> {
+    for sub in ["docs/images", "docs/img", "docs/screenshots", "screenshots", "assets/screenshots", "assets"] {
+        let Ok(rd) = std::fs::read_dir(dir.join(sub)) else { continue };
+        let mut files: Vec<String> = rd
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| [".png", ".jpg", ".jpeg", ".gif", ".webp"].iter().any(|x| n.to_lowercase().ends_with(x)))
+            .filter(|n| sub != "assets" || n.to_lowercase().contains("screenshot"))
+            .collect();
+        files.sort();
+        if let Some(f) = files.first() {
+            return Some(format!("{sub}/{f}"));
+        }
+    }
+    None
+}
+
+/// Markdown files under docs/ (3 levels), titled by their first `# ` heading.
+fn find_docs(dir: &Path) -> Vec<(String, String)> {
+    fn walk(root: &Path, rel: &str, depth: usize, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = std::fs::read_dir(root.join(rel)) else { return };
+        let mut entries: Vec<_> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let n = e.file_name().to_string_lossy().to_string();
+            let path = format!("{rel}/{n}");
+            if e.file_type().is_ok_and(|t| t.is_dir()) && depth > 0 && !n.starts_with('.') {
+                walk(root, &path, depth - 1, out);
+            } else if n.ends_with(".md") {
+                let src = std::fs::read_to_string(root.join(&path)).unwrap_or_default();
+                let title = src
+                    .lines()
+                    .find_map(|l| l.strip_prefix("# "))
+                    .map(|t| t.trim().to_string())
+                    .unwrap_or_else(|| n.trim_end_matches(".md").to_string());
+                out.push((path, title));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, "docs", 3, &mut out);
+    out.truncate(12);
+    out
+}
+
 pub fn detect(dir: &Path) -> ProjectInfo {
     let folder = dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let mut i = ProjectInfo { name: folder, ..Default::default() };
@@ -51,6 +136,7 @@ pub fn detect(dir: &Path) -> ProjectInfo {
         }
         i.description = field("description").unwrap_or_default();
         i.license = field("license");
+        i.version = field("version");
         let mut bins: Vec<String> = t
             .get("bin")
             .and_then(|b| b.as_array())
@@ -60,6 +146,8 @@ pub fn detect(dir: &Path) -> ProjectInfo {
             bins.push(i.name.clone());
         }
         i.install = if bins.is_empty() { s(&["cargo build --release"]) } else { s(&["cargo install --path ."]) };
+        let exe = bins.first().cloned().unwrap_or_else(|| i.name.clone());
+        i.commands = read(dir, "src/main.rs").map(|m| clap_commands(&m, &exe)).unwrap_or_default();
         i.run = bins;
         let edition = field("edition");
         let mut rust = "Rust".to_string();
@@ -80,6 +168,7 @@ pub fn detect(dir: &Path) -> ProjectInfo {
         }
         i.description = v["description"].as_str().unwrap_or("").into();
         i.license = v["license"].as_str().map(String::from);
+        i.version = v["version"].as_str().map(String::from);
         let pm = if dir.join("pnpm-lock.yaml").exists() {
             "pnpm"
         } else if dir.join("yarn.lock").exists() {
@@ -103,6 +192,9 @@ pub fn detect(dir: &Path) -> ProjectInfo {
                 if scripts.contains_key(k) {
                     i.run.push(format!("{pm} run {k}"));
                 }
+            }
+            for (k, cmd) in scripts {
+                i.commands.push((format!("{pm} run {k}"), format!("`{}`", cmd.as_str().unwrap_or(""))));
             }
             if scripts.contains_key("test") {
                 i.test.push(format!("{pm} test"));
@@ -170,6 +262,9 @@ pub fn detect(dir: &Path) -> ProjectInfo {
             i.description = c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default();
         }
     }
+    i.screenshot = find_screenshot(dir);
+    i.docs = find_docs(dir);
+    i.has_security = dir.join("SECURITY.md").is_file();
     if i.license.is_none() {
         let lic = ["LICENSE", "LICENSE.md", "LICENSE.txt"].iter().find_map(|f| read(dir, f));
         i.license = lic.and_then(|l| {
@@ -237,35 +332,46 @@ fn logo(stack: &str) -> &'static str {
     }
 }
 
+fn badge(alt: &str, label: &str, message: &str, color: &str, extra: &str, link: &str) -> String {
+    format!(
+        "<a href=\"{link}\"><img alt=\"{alt}\" src=\"https://img.shields.io/badge/{}-{}-{color}?style=for-the-badge{extra}\"></a>",
+        badge_text(label),
+        badge_text(message)
+    )
+}
+
+fn cell(s: &str) -> String {
+    s.replace('|', "\\|")
+}
+
+fn anchor(h: &str) -> String {
+    h.to_lowercase().replace(' ', "-")
+}
+
 /// Markdown README in Indonesian from a fixed template; empty sections are left out.
 pub fn generate(info: &ProjectInfo, full_name: &str) -> String {
     let title = if info.title.is_empty() { &info.name } else { &info.title };
     let owner = full_name.split('/').next().unwrap_or("");
     let folder = full_name.rsplit('/').next().unwrap_or(full_name);
-
-    let mut o = String::from("<div align=\"center\">\n\n");
-    if let Some(l) = &info.logo {
-        o.push_str(&format!("<img src=\"{l}\" alt=\"{title}\" width=\"128\">\n\n"));
-    }
-    o.push_str(&format!("# {title}\n\n"));
-    if !info.description.is_empty() {
-        o.push_str(&format!("**{}**\n\n", info.description));
-    }
-    let mut badges = Vec::new();
-    if let Some(s) = &info.stack {
-        badges.push(format!("![{s}](https://img.shields.io/badge/dibangun_dengan-{}-informational?logo={})", badge_text(s), logo(s)));
-    }
-    if let Some(l) = &info.license {
-        badges.push(format!("![Lisensi](https://img.shields.io/badge/license-{}-blue)", badge_text(l)));
-    }
-    badges.push(format!("![Commit terakhir](https://img.shields.io/github/last-commit/{full_name})"));
-    o.push_str(&badges.join(" "));
-    o.push_str("\n\n</div>\n\n---\n\n");
+    let gh = format!("https://github.com/{full_name}");
 
     // sections: (heading, body)
     let mut secs: Vec<(&str, String)> = Vec::new();
+    let mut start = String::new();
+    code_block(&mut start, &[format!("git clone {gh}.git"), format!("cd {folder}")]);
+    if !info.install.is_empty() {
+        start.push_str("Pasang dependensi dan build:\n\n");
+        code_block(&mut start, &info.install);
+    }
     if !info.features.is_empty() {
-        secs.push(("Fitur", info.features.iter().map(|f| format!("- {f}\n")).collect()));
+        let mut b = String::from("| Fitur | Keterangan |\n| --- | --- |\n");
+        for f in &info.features {
+            match f.split_once(':') {
+                Some((k, v)) => b.push_str(&format!("| **{}** | {} |\n", cell(k.trim()), cell(v.trim()))),
+                None => b.push_str(&format!("| **{}** | |\n", cell(f.trim()))),
+            }
+        }
+        secs.push(("Fitur", b));
     }
     if info.stack.is_some() || !info.deps.is_empty() {
         let mut b = String::new();
@@ -283,16 +389,19 @@ pub fn generate(info: &ProjectInfo, full_name: &str) -> String {
         b.push_str("- Git\n");
         secs.push(("Prasyarat", b));
     }
-    let mut start = String::new();
-    code_block(&mut start, &[format!("git clone https://github.com/{full_name}.git"), format!("cd {folder}")]);
-    if !info.install.is_empty() {
-        start.push_str("Pasang dependensi dan build:\n\n");
-        code_block(&mut start, &info.install);
-    }
     secs.push(("Memulai", start));
-    if !info.run.is_empty() {
+    if !info.run.is_empty() || !info.commands.is_empty() {
         let mut b = String::new();
-        code_block(&mut b, &info.run);
+        if !info.run.is_empty() {
+            code_block(&mut b, &info.run);
+        }
+        if !info.commands.is_empty() {
+            b.push_str("<details>\n<summary>Semua perintah</summary>\n\n| Perintah | Keterangan |\n| --- | --- |\n");
+            for (c, d) in &info.commands {
+                b.push_str(&format!("| `{c}` | {} |\n", cell(d)));
+            }
+            b.push_str("\n</details>\n");
+        }
         secs.push(("Penggunaan", b));
     }
     if !info.test.is_empty() {
@@ -310,25 +419,70 @@ pub fn generate(info: &ProjectInfo, full_name: &str) -> String {
         }
         secs.push(("Struktur Proyek", b));
     }
+    if !info.docs.is_empty() {
+        secs.push(("Dokumentasi", info.docs.iter().map(|(p, t)| format!("- [{t}]({p})\n")).collect()));
+    }
     secs.push((
         "Kontribusi",
         "Kontribusi sangat diterima:\n\n1. Fork repo ini\n2. Buat branch fitur: `git checkout -b fitur-baru`\n3. Commit perubahan: `git commit -m \"Tambah fitur baru\"`\n4. Push branch: `git push origin fitur-baru`\n5. Buka pull request\n".into(),
     ));
-    let year = chrono::Local::now().format("%Y");
-    let lic = match &info.license {
-        Some(l) => format!("Dirilis di bawah lisensi **{l}**.\n\n© {year} {owner}\n"),
-        None => format!("© {year} {owner}. Hak cipta dilindungi.\n"),
-    };
-    secs.push(("Lisensi", lic));
-
-    o.push_str("## Daftar Isi\n\n");
-    for (h, _) in &secs {
-        o.push_str(&format!("- [{h}](#{})\n", h.to_lowercase().replace(' ', "-")));
+    if info.has_security {
+        secs.push(("Keamanan", "Temukan celah keamanan? Laporkan secara pribadi sesuai [SECURITY.md](SECURITY.md), jangan lewat issue publik.\n".into()));
     }
-    o.push('\n');
+    let year = chrono::Local::now().format("%Y");
+    secs.push((
+        "Lisensi",
+        match &info.license {
+            Some(l) => format!("Dirilis di bawah lisensi **{l}**.\n\n© {year} {owner}\n"),
+            None => format!("© {year} {owner}. Hak cipta dilindungi.\n"),
+        },
+    ));
+
+    // header
+    let mut o = String::from("<div align=\"center\">\n\n");
+    if let Some(l) = &info.logo {
+        o.push_str(&format!("<img src=\"{l}\" alt=\"{title}\" width=\"128\">\n\n"));
+    }
+    o.push_str(&format!("# {title}\n\n"));
+    if !info.description.is_empty() {
+        o.push_str(&format!("**{}**\n\n", info.description));
+    }
+    let mut badges = Vec::new();
+    if let Some(s) = &info.stack {
+        badges.push(badge(s, "dibangun dengan", s, "informational", &format!("&logo={}&logoColor=white", logo(s).split('&').next().unwrap_or("")), &gh));
+    }
+    if let Some(v) = &info.version {
+        badges.push(badge("Versi", "versi", v, "2f6feb", "", &format!("{gh}/releases")));
+    }
+    if let Some(l) = &info.license {
+        badges.push(badge("Lisensi", "lisensi", l, "blue", "", &format!("{gh}#lisensi")));
+    }
+    if !info.private {
+        badges.push(format!("<a href=\"{gh}/commits\"><img alt=\"Commit terakhir\" src=\"https://img.shields.io/github/last-commit/{full_name}?style=for-the-badge\"></a>"));
+    }
+    o.push_str(&badges.join("\n"));
+    o.push_str("\n\n");
+    let nav: Vec<String> = ["Memulai", "Fitur", "Penggunaan", "Dokumentasi", "Kontribusi", "Lisensi"]
+        .iter()
+        .filter(|h| secs.iter().any(|(s, _)| s == *h))
+        .map(|h| format!("**[{h}](#{})**", anchor(h)))
+        .collect();
+    o.push_str(&nav.join(" · "));
+    o.push_str("\n\n");
+    if let Some(sc) = &info.screenshot {
+        o.push_str(&format!("<img src=\"{sc}\" alt=\"Tampilan {title}\" width=\"900\">\n\n"));
+    }
+    o.push_str("</div>\n\n---\n\n");
+    if let Some(v) = &info.version {
+        o.push_str(&format!("> **Versi saat ini: {v}.**\n\n"));
+    }
     for (h, b) in &secs {
-        o.push_str(&format!("## {h}\n\n{}\n", b.trim_end()));
-        o.push('\n');
+        o.push_str(&format!("## {h}\n\n{}\n\n", b.trim_end()));
+    }
+    if !info.private {
+        o.push_str(&format!(
+            "<div align=\"center\">\n\n<a href=\"https://star-history.com/#{full_name}&Date\"><img alt=\"Riwayat bintang\" src=\"https://api.star-history.com/svg?repos={full_name}&type=Date\" width=\"600\"></a>\n\n**Kontributor**\n\n<a href=\"{gh}/graphs/contributors\"><img alt=\"Kontributor\" src=\"https://contrib.rocks/image?repo={full_name}\"></a>\n\n</div>\n"
+        ));
     }
     o.trim_end().to_string() + "\n"
 }
@@ -447,14 +601,70 @@ mod tests {
         let md = generate(&i, "Owner/rilshub");
         assert!(md.starts_with("<div align=\"center\">\n\n<img src=\"assets/icon.png\""), "{md}");
         assert!(md.contains("# RilsHub\n"));
-        assert!(md.contains("img.shields.io/badge/license-MIT"));
-        assert!(md.contains("## Daftar Isi") && md.contains("- [Fitur](#fitur)"));
-        assert!(md.contains("## Fitur\n\n- Dua akun sekaligus"));
+        assert!(md.contains("img.shields.io/badge/lisensi-MIT"));
+        assert!(md.contains("[Fitur](#fitur)"));
+        assert!(md.contains("## Fitur") && md.contains("Dua akun sekaligus"));
         assert!(md.contains("## Prasyarat\n\n- Rust 1.85+"));
         assert!(md.contains("`clap`"));
         assert!(md.contains("`src/` — kode sumber"));
         assert!(md.contains("## Kontribusi"));
         assert!(md.contains("Dirilis di bawah lisensi **MIT**"));
         assert!(md.contains("Owner"));
+    }
+
+    #[test]
+    fn detects_version_screenshot_docs_and_clap_commands() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "Cargo.toml", "[package]\nname = \"t\"\nversion = \"0.3.1\"\n");
+        write(d.path(), "src/main.rs", "#[derive(Subcommand)]\nenum Cmd {\n    /// Periksa semua repo\n    Doctor,\n    /// Ikat organisasi\n    BindOrg { org: String },\n}\n");
+        write(d.path(), "docs/images/window.png", "x");
+        write(d.path(), "docs/guide/setup.md", "intro\n# Panduan Setup\n");
+        write(d.path(), "SECURITY.md", "x");
+        let i = detect(d.path());
+        assert_eq!(i.version.as_deref(), Some("0.3.1"));
+        assert_eq!(i.screenshot.as_deref(), Some("docs/images/window.png"));
+        assert_eq!(i.docs, vec![("docs/guide/setup.md".to_string(), "Panduan Setup".to_string())]);
+        assert_eq!(i.commands, vec![
+            ("t doctor".to_string(), "Periksa semua repo".to_string()),
+            ("t bind-org".to_string(), "Ikat organisasi".to_string()),
+        ]);
+        assert!(i.has_security);
+    }
+
+    #[test]
+    fn node_scripts_become_commands() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "package.json", r#"{"name":"w","scripts":{"dev":"vite","lint":"eslint ."}}"#);
+        let i = detect(d.path());
+        assert!(i.commands.contains(&("npm run lint".to_string(), "`eslint .`".to_string())), "{:?}", i.commands);
+    }
+
+    #[test]
+    fn generate_kiri_style_parts() {
+        let i = ProjectInfo {
+            name: "t".into(),
+            title: "T".into(),
+            version: Some("0.3.1".into()),
+            screenshot: Some("docs/images/window.png".into()),
+            features: vec!["Multi akun: dua akun sekaligus".into(), "Ringan".into()],
+            commands: vec![("t doctor".into(), "Periksa".into()), ("t cred".into(), "get | store".into())],
+            docs: vec![("docs/a.md".into(), "Panduan".into())],
+            has_security: true,
+            ..Default::default()
+        };
+        let md = generate(&i, "Owner/t");
+        assert!(md.contains("style=for-the-badge"));
+        assert!(md.contains("img.shields.io/badge/versi-0.3.1"));
+        assert!(md.contains("<img src=\"docs/images/window.png\""));
+        assert!(md.contains("**[Memulai](#memulai)** · "), "nav bar: {md}");
+        assert!(md.contains("> **Versi saat ini: 0.3.1.**"));
+        assert!(md.contains("| **Multi akun** | dua akun sekaligus |"));
+        assert!(md.contains("| **Ringan** | |"));
+        assert!(md.contains("<summary>Semua perintah</summary>") && md.contains("| `t doctor` | Periksa |"));
+        assert!(md.contains("| `t cred` | get \\| store |"), "pipes escaped in table cells");
+        assert!(md.contains("## Dokumentasi") && md.contains("[Panduan](docs/a.md)"));
+        assert!(md.contains("## Keamanan") && md.contains("SECURITY.md"));
+        assert!(md.contains("api.star-history.com") && md.contains("contrib.rocks/image?repo=Owner/t"));
+        assert!(!md.contains("## Daftar Isi"));
     }
 }
