@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 /// Live state of the selected repo; every git call runs on a worker thread.
 pub struct RepoView {
     pub path: PathBuf,
-    pub expected_email: String,
     pub branches: Vec<Branch>,
     pub changes: Vec<FileChange>,
     pub checked: BTreeSet<String>,
@@ -28,10 +27,9 @@ pub struct RepoView {
 }
 
 impl RepoView {
-    fn new(path: PathBuf, expected_email: String) -> Self {
+    fn new(path: PathBuf) -> Self {
         let mut v = RepoView {
             path,
-            expected_email,
             branches: Vec::new(),
             changes: Vec::new(),
             checked: BTreeSet::new(),
@@ -110,7 +108,8 @@ pub fn poll(app: &mut App) {
 
 fn load_history(app: &mut App) {
     let Some(v) = &app.view else { return };
-    let (p, rev, email) = (v.path.clone(), v.history_rev.clone(), v.expected_email.clone());
+    let email = expected_email(&app.cfg, &app.repos, &v.path);
+    let (p, rev) = (v.path.clone(), v.history_rev.clone());
     app.commits_job = Pending::start(move || ghm::doctor::commits_at(&p, &rev, &email, 100));
 }
 
@@ -454,11 +453,25 @@ fn history_panel(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+/// Email the repo's commits should carry, from the latest repo check (not the one at selection time).
+fn expected_email(cfg: &ghm::config::Config, repos: &[ghm::doctor::RepoStatus], path: &Path) -> String {
+    repos
+        .iter()
+        .find(|r| r.path == path)
+        .and_then(|r| r.account.as_deref())
+        .and_then(|l| cfg.account(l))
+        .map(|a| a.email.clone())
+        .unwrap_or_default()
+}
+
 pub fn select(app: &mut App, i: usize) {
-    let r = &app.repos[i];
-    let expected = r.account.as_deref().and_then(|l| app.cfg.account(l)).map(|a| a.email.clone()).unwrap_or_default();
-    app.view = Some(RepoView::new(r.path.clone(), expected));
+    app.view = Some(RepoView::new(app.repos[i].path.clone()));
     app.commits.clear();
+    load_history(app);
+}
+
+/// Repo checks were refreshed: recolor the open history with the new account.
+pub fn repos_refreshed(app: &mut App) {
     load_history(app);
 }
 
@@ -472,5 +485,24 @@ fn bind(app: &mut App, repo: &str, login: &str, path: &Path) -> String {
     match ghm::identity::fix_repo(path, &acct) {
         Ok(()) => format!("{repo} diikat ke {}", acct.login),
         Err(e) => format!("Diikat, tapi identitas gagal diatur: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghm::config::{Account, Config};
+    use ghm::doctor::RepoStatus;
+
+    #[test]
+    fn expected_email_follows_latest_repo_status() {
+        let mut cfg = Config::default();
+        cfg.accounts.push(Account { login: "Alice".into(), name: "A".into(), email: "a@example.com".into() });
+        let p = PathBuf::from("/r/one");
+        let mut repos = vec![RepoStatus { path: p.clone(), repo: None, account: None, checks: vec![] }];
+        assert_eq!(expected_email(&cfg, &repos, &p), "");
+        // after a push/recheck the repo gets its account: history must use it
+        repos[0].account = Some("alice".into());
+        assert_eq!(expected_email(&cfg, &repos, &p), "a@example.com");
     }
 }

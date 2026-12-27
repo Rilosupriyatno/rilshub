@@ -130,6 +130,7 @@ impl App {
     fn poll_jobs(&mut self) {
         if let Some(r) = self.repos_job.poll() {
             self.repos = r;
+            repos_tab::repos_refreshed(self);
         }
         repos_tab::poll(self);
         if let Some(c) = self.commits_job.poll() {
@@ -197,7 +198,7 @@ fn add_symbol_font(ctx: &egui::Context) {
 
 pub fn run() -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("RilsHub").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")).unwrap_or_default()),
+        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("RilsHub").with_app_id("RilsHub").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(

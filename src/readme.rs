@@ -262,10 +262,11 @@ pub fn detect(dir: &Path) -> ProjectInfo {
     }
 
     i.deps.truncate(8);
-    i.logo = ["assets/icon.png", "assets/logo.png", "logo.png", "icon.png", "assets/logo.svg", "logo.svg"]
+    // first hit wins: folder order, then file name order
+    i.logo = ["assets/", "", "packaging/", "resources/", "images/", "docs/images/", ".github/"]
         .iter()
-        .find(|f| dir.join(f).is_file())
-        .map(|f| f.to_string());
+        .flat_map(|d| ["logo.png", "icon.png", "logo.svg", "icon.svg"].map(|f| format!("{d}{f}")))
+        .find(|f| dir.join(f).is_file());
     // "Title — tagline" descriptions give the display title
     i.title = i.name.clone();
     if let Some((t, rest)) = i.description.split_once(" — ").or_else(|| i.description.split_once(" - ")) {
@@ -691,6 +692,15 @@ mod tests {
         assert!(md.contains("## Keamanan") && md.contains("SECURITY.md"));
         assert!(md.contains("api.star-history.com") && md.contains("contrib.rocks/image?repo=Owner/t"));
         assert!(!md.contains("## Daftar Isi"));
+    }
+
+    #[test]
+    fn finds_logo_in_common_asset_folders() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "packaging/icon.png", "x");
+        assert_eq!(detect(d.path()).logo.as_deref(), Some("packaging/icon.png"));
+        write(d.path(), "assets/logo.svg", "x");
+        assert_eq!(detect(d.path()).logo.as_deref(), Some("assets/logo.svg"), "assets/ wins over packaging/");
     }
 
     #[test]
