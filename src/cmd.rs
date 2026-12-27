@@ -154,3 +154,48 @@ pub fn fix() -> anyhow::Result<()> {
     println!("{repo}: commit memakai {} <{}>", a.name, a.email);
     Ok(())
 }
+
+pub fn gh(as_login: Option<&str>, args: &[String]) -> anyhow::Result<std::process::ExitCode> {
+    use ghm::activity::{Event, append};
+    let cfg = load()?;
+    let origin = Command::new("git")
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    let repo = origin.as_deref().and_then(ghm::resolve::parse_repo).map(|r| r.to_string());
+    let op = format!("gh {}", args.first().map(String::as_str).unwrap_or(""));
+    let log = |account: Option<&str>, result: &str| {
+        let e = Event {
+            ts: chrono::Local::now(),
+            repo: repo.clone(),
+            account: account.map(String::from),
+            reason: Some(if as_login.is_some() { "as" } else { "owner" }.into()),
+            op: op.trim().to_string(),
+            result: result.into(),
+        };
+        if let Err(err) = append(&ghm::config::log_path(), &e) {
+            eprintln!("ghm: peringatan — riwayat gagal ditulis: {err}");
+        }
+    };
+    let login = match ghm::ghwrap::pick_account(&cfg, as_login, origin.as_deref()) {
+        Ok(l) => l,
+        Err(m) => {
+            log(None, "unknown_account");
+            eprintln!("{m}");
+            return Ok(std::process::ExitCode::FAILURE);
+        }
+    };
+    let tok = match GhCli.token(&login) {
+        Ok(t) => t,
+        Err(e) => {
+            log(Some(&login), "no_token");
+            eprintln!("{e}");
+            return Ok(std::process::ExitCode::FAILURE);
+        }
+    };
+    log(Some(&login), "given");
+    let st = Command::new("gh").args(args).env("GH_TOKEN", tok).status().context("gh tidak bisa dijalankan")?;
+    Ok(std::process::ExitCode::from(st.code().unwrap_or(1).clamp(0, 255) as u8))
+}

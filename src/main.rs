@@ -32,6 +32,13 @@ enum Cmd {
     BindOrg { org: String, login: String },
     /// Atur nama/email commit repo ini sesuai akunnya
     Fix,
+    /// Jalankan gh dengan akun repo ini (atau --as <akun>)
+    Gh {
+        #[arg(long = "as")]
+        as_login: Option<String>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -94,6 +101,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             cmd::fix()?;
             Ok(ExitCode::SUCCESS)
         }
+        Some(Cmd::Gh { as_login, args }) => cmd::gh(as_login.as_deref(), &args),
         None => {
             eprintln!("GUI belum tersedia");
             Ok(ExitCode::FAILURE)
