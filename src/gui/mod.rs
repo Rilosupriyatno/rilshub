@@ -140,19 +140,6 @@ impl App {
     }
 }
 
-/// Run a ghm subcommand in a new Terminal window (for interactive steps like login).
-pub fn run_in_terminal(args: &str) -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
-    let cmd = format!("'{}' {}", exe.display().to_string().replace('\'', "'\\''"), args);
-    let script = format!(
-        "tell application \"Terminal\" to do script \"{}\"\ntell application \"Terminal\" to activate",
-        cmd.replace('\\', "\\\\").replace('"', "\\\"")
-    );
-    // spawn, never wait: the automation-permission prompt would freeze the window
-    std::process::Command::new("osascript").args(["-e", &script]).spawn()?;
-    Ok(())
-}
-
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_jobs();
