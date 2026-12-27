@@ -35,6 +35,17 @@ pub fn publish(api: &dyn Api, token: &str, acct: &Account, dir: &Path, req: &Pub
     }
     let has_commit = is_repo && git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
     anyhow::ensure!(has_commit || req.readme.is_some(), "belum ada commit — sertakan README untuk commit pertama");
+    if is_repo {
+        // main must become GitHub's default branch, with the README on it
+        let has_main = git(dir, &["rev-parse", "--verify", "-q", "refs/heads/main"]).is_ok();
+        let current = gitops::current_branch(dir);
+        if has_main && current.as_deref() != Some("main") {
+            anyhow::bail!(
+                "sedang di branch {} — pindah ke main (merge branch ini ke main dulu bila perlu) sebelum publish, supaya main jadi branch utama di GitHub",
+                current.unwrap_or_default()
+            );
+        }
+    }
 
     // Everything above is checked before anything is created on GitHub.
     let body = serde_json::json!({
@@ -63,8 +74,8 @@ pub fn publish(api: &dyn Api, token: &str, acct: &Account, dir: &Path, req: &Pub
         }
     }
 
-    // Only the current branch: GitHub makes the first pushed branch the default,
-    // and that must be the branch the README was just committed to.
+    // Only the current branch (main, or the sole branch): GitHub makes the first
+    // pushed branch the default, and it carries the README just committed.
     gitops::push(dir)?;
     Ok(html_url)
 }
@@ -115,7 +126,6 @@ mod tests {
         let (_d, remote, w, fake) = setup();
         sh(&w, &["init", "-q", "-b", "main"]);
         sh(&w, &["-c", "user.email=x@y", "-c", "user.name=x", "commit", "-q", "--allow-empty", "-m", "init"]);
-        sh(&w, &["switch", "-q", "-c", "feature"]);
         let req = PublishRequest { name: "proj".into(), description: "d".into(), private: true, readme: Some("# proj\n".into()) };
         let url = publish(&fake, "tok", &acct(), &w, &req).unwrap();
         assert_eq!(url, "https://github.com/me/proj");
@@ -125,11 +135,23 @@ mod tests {
         assert_eq!(body["auto_init"], false);
         assert_eq!(sh(&w, &["config", "user.email"]), "me@example.com");
         assert_eq!(sh(&w, &["log", "-1", "--format=%ae %s"]), "me@example.com Tambah README");
-        // only the current branch is pushed: on GitHub the first pushed branch is the
-        // default, and it must be the one carrying the README
-        assert_eq!(sh(&remote, &["branch", "--format=%(refname:short)"]), "feature");
-        assert_eq!(sh(&remote, &["ls-tree", "--name-only", "feature"]), "README.md");
-        assert_eq!(sh(&w, &["rev-parse", "--abbrev-ref", "@{u}"]), "origin/feature");
+        // main is the default branch on GitHub and carries the README
+        assert_eq!(sh(&remote, &["branch", "--format=%(refname:short)"]), "main");
+        assert_eq!(sh(&remote, &["ls-tree", "--name-only", "main"]), "README.md");
+        assert_eq!(sh(&w, &["rev-parse", "--abbrev-ref", "@{u}"]), "origin/main");
+    }
+
+    #[test]
+    fn refuses_publish_from_side_branch_when_main_exists() {
+        let (_d, remote, w, fake) = setup();
+        sh(&w, &["init", "-q", "-b", "main"]);
+        sh(&w, &["-c", "user.email=x@y", "-c", "user.name=x", "commit", "-q", "--allow-empty", "-m", "init"]);
+        sh(&w, &["switch", "-q", "-c", "feature"]);
+        let req = PublishRequest { name: "proj".into(), description: "".into(), private: true, readme: Some("# p\n".into()) };
+        let err = publish(&fake, "tok", &acct(), &w, &req).unwrap_err().to_string();
+        assert!(err.contains("main"), "{err}");
+        assert!(fake.body.lock().unwrap().is_none(), "nothing created on GitHub");
+        assert_eq!(sh(&remote, &["branch"]), "");
     }
 
     #[test]
