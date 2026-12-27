@@ -137,3 +137,17 @@ mod tests {
         assert_eq!(resolve(&c, &id("stranger", "x")), None);
     }
 }
+
+/// The GitHub repo of `dir`'s `origin` remote, if any.
+pub fn repo_of_dir(dir: &std::path::Path) -> Option<RepoId> {
+    let o = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["remote", "get-url", "origin"])
+        .output()
+        .ok()?;
+    if !o.status.success() {
+        return None;
+    }
+    parse_repo(String::from_utf8_lossy(&o.stdout).trim())
+}

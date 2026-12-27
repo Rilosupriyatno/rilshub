@@ -1,0 +1,156 @@
+//! Interactive CLI commands (thin wrappers over the library).
+use anyhow::{Context, bail};
+use ghm::config::{Account, Config, config_dir, config_path};
+use ghm::identity::{fix_repo, identity_file};
+use ghm::resolve::{repo_of_dir, resolve};
+use ghm::setup::{self, RealGit, gh_accounts, includeif_key, is_ghm_helper, keychain_github_accounts};
+use ghm::tokens::{GhCli, TokenSource};
+use std::io::Write;
+use std::process::Command;
+
+fn load() -> anyhow::Result<Config> {
+    Config::load(&config_path())
+}
+
+fn prompt(q: &str, default: &str) -> anyhow::Result<String> {
+    print!("{q} [{default}]: ");
+    std::io::stdout().flush()?;
+    let mut s = String::new();
+    std::io::stdin().read_line(&mut s)?;
+    let s = s.trim();
+    Ok(if s.is_empty() { default.to_string() } else { s.to_string() })
+}
+
+/// Add every gh account that is not yet in the config (asks for the commit email).
+fn import_gh_accounts(cfg: &mut Config) -> anyhow::Result<()> {
+    for login in gh_accounts() {
+        if cfg.account(&login).is_some() {
+            continue;
+        }
+        let tok = GhCli.token(&login)?;
+        let o = Command::new("gh")
+            .args(["api", "user", "--jq", "[.login, (.name // .login), (.id|tostring)] | join(\"\\n\")"])
+            .env("GH_TOKEN", &tok)
+            .output()?;
+        let info = String::from_utf8_lossy(&o.stdout);
+        let mut l = info.lines();
+        let (real_login, name, id) = (
+            l.next().unwrap_or(&login).to_string(),
+            l.next().unwrap_or(&login).to_string(),
+            l.next().unwrap_or("0").to_string(),
+        );
+        let noreply = format!("{id}+{real_login}@users.noreply.github.com");
+        let email = prompt(&format!("Email commit untuk akun {real_login}"), &noreply)?;
+        println!("  + akun {real_login} <{email}>");
+        cfg.accounts.push(Account { login: real_login, name, email });
+    }
+    Ok(())
+}
+
+fn exe() -> anyhow::Result<std::path::PathBuf> {
+    Ok(std::env::current_exe()?.canonicalize()?)
+}
+
+pub fn setup() -> anyhow::Result<()> {
+    let mut cfg = load()?;
+    import_gh_accounts(&mut cfg)?;
+    cfg.save(&config_path())?;
+    setup::setup(&cfg, &RealGit, &exe()?, &config_dir())?;
+    println!("ghm terpasang sebagai pengelola login git untuk github.com.");
+    for a in &cfg.accounts {
+        println!("  {} → {}", a.login, a.email);
+    }
+    let in_gh = gh_accounts();
+    for k in keychain_github_accounts() {
+        if !in_gh.iter().any(|g| g.eq_ignore_ascii_case(&k)) {
+            println!("Akun {k} belum ada di gh. Jalankan: ghm login");
+        }
+    }
+    println!("Periksa hasilnya dengan: ghm doctor");
+    Ok(())
+}
+
+pub fn accounts() -> anyhow::Result<()> {
+    let cfg = load()?;
+    let in_gh = gh_accounts();
+    if cfg.accounts.is_empty() {
+        println!("Belum ada akun. Jalankan: ghm setup");
+    }
+    for a in &cfg.accounts {
+        let ok = in_gh.iter().any(|g| g.eq_ignore_ascii_case(&a.login));
+        println!("{} {:<24} {}", if ok { "✓" } else { "✗" }, a.login, a.email);
+    }
+    Ok(())
+}
+
+fn installed() -> bool {
+    use ghm::setup::Git;
+    RealGit.get_all(setup::HELPER_KEY).iter().any(|v| is_ghm_helper(v))
+}
+
+pub fn login() -> anyhow::Result<()> {
+    let st = Command::new("gh")
+        .args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"])
+        .status()
+        .context("gh tidak bisa dijalankan")?;
+    if !st.success() {
+        bail!("gh auth login gagal");
+    }
+    let mut cfg = load()?;
+    import_gh_accounts(&mut cfg)?;
+    cfg.save(&config_path())?;
+    // gh may have re-installed its own git helper; put ghm back
+    if installed() || !cfg.accounts.is_empty() {
+        setup::setup(&cfg, &RealGit, &exe()?, &config_dir())?;
+    }
+    Ok(())
+}
+
+pub fn logout(login: &str) -> anyhow::Result<()> {
+    use ghm::setup::Git;
+    let mut cfg = load()?;
+    let Some(a) = cfg.account(login).cloned() else { bail!("akun {login} tidak ada") };
+    let _ = Command::new("gh").args(["auth", "logout", "--hostname", "github.com", "--user", &a.login]).status();
+    cfg.accounts.retain(|x| x.login != a.login);
+    cfg.repo_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
+    cfg.org_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
+    cfg.save(&config_path())?;
+    RealGit.unset_all(&includeif_key(&a.login))?;
+    let _ = std::fs::remove_file(identity_file(&config_dir(), &a.login));
+    println!("Akun {} dihapus.", a.login);
+    Ok(())
+}
+
+fn cwd_repo() -> anyhow::Result<ghm::resolve::RepoId> {
+    repo_of_dir(&std::env::current_dir()?).context("folder ini bukan repo GitHub (remote origin)")
+}
+
+pub fn bind(login: &str) -> anyhow::Result<()> {
+    let mut cfg = load()?;
+    let a = cfg.account(login).cloned().with_context(|| format!("akun {login} tidak ada — ghm accounts"))?;
+    let repo = cwd_repo()?;
+    cfg.repo_bindings.insert(repo.to_string(), a.login.clone());
+    cfg.save(&config_path())?;
+    fix_repo(&std::env::current_dir()?, &a)?;
+    println!("{repo} → {} ({})", a.login, a.email);
+    Ok(())
+}
+
+pub fn bind_org(org: &str, login: &str) -> anyhow::Result<()> {
+    let mut cfg = load()?;
+    let a = cfg.account(login).cloned().with_context(|| format!("akun {login} tidak ada — ghm accounts"))?;
+    cfg.org_bindings.insert(org.to_string(), a.login.clone());
+    cfg.save(&config_path())?;
+    println!("Organisasi {org} → {}. Jalankan `ghm fix` di tiap repo organisasi ini.", a.login);
+    Ok(())
+}
+
+pub fn fix() -> anyhow::Result<()> {
+    let cfg = load()?;
+    let repo = cwd_repo()?;
+    let (login, _) = resolve(&cfg, &repo).with_context(|| format!("tidak tahu akun untuk {repo} — ghm bind <akun>"))?;
+    let a = cfg.account(&login).with_context(|| format!("akun {login} tidak ada"))?;
+    fix_repo(&std::env::current_dir()?, a)?;
+    println!("{repo}: commit memakai {} <{}>", a.name, a.email);
+    Ok(())
+}

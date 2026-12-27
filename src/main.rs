@@ -3,6 +3,8 @@ use ghm::config::{Config, config_path, log_path};
 use std::io::Read;
 use std::process::ExitCode;
 
+mod cmd;
+
 #[derive(Parser)]
 #[command(name = "ghm", version, about = "Banyak akun GitHub, otomatis per repo")]
 struct Cli {
@@ -14,6 +16,22 @@ struct Cli {
 enum Cmd {
     /// (dipanggil git) credential helper: get | store | erase
     Credential { op: String },
+    /// Pasang ghm ke git (cadangkan pengaturan lama) dan impor akun dari gh
+    Setup,
+    /// Kembalikan pengaturan git seperti sebelum ghm
+    Uninstall,
+    /// Daftar akun
+    Accounts,
+    /// Tambah akun lewat `gh auth login`
+    Login,
+    /// Hapus akun
+    Logout { login: String },
+    /// Ikat repo di folder ini ke akun
+    Bind { login: String },
+    /// Ikat organisasi ke akun
+    BindOrg { org: String, login: String },
+    /// Atur nama/email commit repo ini sesuai akunnya
+    Fix,
 }
 
 fn main() -> ExitCode {
@@ -41,6 +59,39 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 eprintln!("{e}");
             }
             // always exit 0: git falls through to its own failure message
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Setup) => {
+            cmd::setup()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Uninstall) => {
+            ghm::setup::uninstall(&ghm::setup::RealGit, &ghm::config::config_dir())?;
+            println!("Pengaturan git dikembalikan seperti sebelum ghm.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Accounts) => {
+            cmd::accounts()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Login) => {
+            cmd::login()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Logout { login }) => {
+            cmd::logout(&login)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Bind { login }) => {
+            cmd::bind(&login)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::BindOrg { org, login }) => {
+            cmd::bind_org(&org, &login)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Fix) => {
+            cmd::fix()?;
             Ok(ExitCode::SUCCESS)
         }
         None => {
