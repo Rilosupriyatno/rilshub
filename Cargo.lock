@@ -1412,22 +1412,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ghm"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "dirs",
- "eframe",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
- "ureq",
-]
-
-[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2795,6 +2779,22 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "rilshub"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "dirs",
+ "eframe",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "ureq",
+]
 
 [[package]]
 name = "ring"
