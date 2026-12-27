@@ -149,3 +149,23 @@ Tidak ada proses yang tetap berjalan setelah jendela ditutup.
 Pilihan crate (mis. `keyring`, `reqwest`/`ureq`, `eframe`, `clap`, `serde`), struktur modul,
 format detail config, tata letak visual GUI, interval refresh, cara test (unit test logika
 pemilihan akun dan parsing protokol credential wajib ada).
+
+## Tahap 2: fitur pokok GitHub (disetujui pemilik 2026-12-27)
+
+Aplikasi (nama tampilan **RilsHub**, perintah tetap `ghm`) tidak lagi hanya memeriksa, tapi juga mengerjakan.
+Bagian ini: clone, perubahan + commit, push/pull/fetch, branch. Menyusul: publish proyek baru
+(pilih akun + publik/privat, README mandiri tanpa AI, hanya untuk repo baru), pull request, URL handler.
+
+- Semua operasi memanggil **git CLI** (bukan libgit2): ukuran tetap kecil, dan login otomatis lewat
+  credential helper ghm yang sudah ada. `GIT_TERMINAL_PROMPT=0` supaya git tidak pernah menunggu input.
+- **Clone**: pilih akun → daftar repo milik/kolaborasi akun itu (GitHub API dengan token akun) → folder tujuan
+  (default `~/Development/<nama>`). Folder yang sudah ada tidak ditimpa.
+- **Perubahan**: daftar file berubah (staged / belum), centang untuk ikut commit, diff per file.
+  Commit memakai identitas akun repo (sudah otomatis lewat includeIf). Pesan commit kosong ditolak.
+- **Push/Pull/Fetch**: satu tombol masing-masing. Push branch tanpa upstream memakai `-u origin <branch>`.
+  Pull memakai `--ff-only`; kalau tidak bisa fast-forward, tampilkan pesan dan jangan merge diam-diam.
+- **Branch**: daftar lokal + remote dengan ↑/↓, buat, pindah, merge ke branch aktif. Pindah ditolak kalau ada
+  perubahan yang belum di-commit. Merge yang konflik: tampilkan file yang konflik + tombol "Batalkan merge"
+  (`git merge --abort`); penyelesaian konflik di editor.
+- Anti-goal: tidak ada operasi yang menghapus kerja user tanpa konfirmasi (tidak ada reset --hard, force push,
+  hapus branch di tahap ini).
