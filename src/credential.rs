@@ -221,12 +221,11 @@ mod tests {
 
     #[test]
     fn log_failure_still_gives_token() {
-        use std::os::unix::fs::PermissionsExt;
+        // a plain file where the log's parent dir should be: unwritable on every OS
         let d = tempfile::tempdir().unwrap();
-        let ro = d.path().join("ro");
-        std::fs::create_dir(&ro).unwrap();
-        std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o500)).unwrap();
-        let log = ro.join("sub/a.jsonl");
+        let blocker = d.path().join("blocker");
+        std::fs::write(&blocker, "").unwrap();
+        let log = blocker.join("sub/a.jsonl");
         let (out, err) = handle("get", &input(Some("Rilosupriyatno/p")), &cfg(), &Fake(true), &log, "push");
         assert!(out.contains("password=FAKE"));
         assert!(err.unwrap().contains("riwayat"));
