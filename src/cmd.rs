@@ -199,3 +199,18 @@ pub fn gh(as_login: Option<&str>, args: &[String]) -> anyhow::Result<std::proces
     let st = Command::new("gh").args(args).env("GH_TOKEN", tok).status().context("gh tidak bisa dijalankan")?;
     Ok(std::process::ExitCode::from(st.code().unwrap_or(1).clamp(0, 255) as u8))
 }
+
+pub fn doctor() -> anyhow::Result<std::process::ExitCode> {
+    use ghm::doctor::{UreqApi, check_accounts, check_git_global, check_repo, render, scan_repos};
+    let cfg = load()?;
+    let accounts = check_accounts(&cfg, &GhCli, &UreqApi);
+    let git = check_git_global(&RealGit);
+    let paths = scan_repos(&cfg.scan_roots, 3);
+    let repos: Vec<_> = std::thread::scope(|s| {
+        let hs: Vec<_> = paths.iter().map(|p| s.spawn(|| check_repo(&cfg, p, &GhCli, &UreqApi))).collect();
+        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+    });
+    let (text, ok) = render(&accounts, &git, &repos);
+    print!("{text}");
+    Ok(if ok { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE })
+}

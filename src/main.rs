@@ -32,6 +32,8 @@ enum Cmd {
     BindOrg { org: String, login: String },
     /// Atur nama/email commit repo ini sesuai akunnya
     Fix,
+    /// Periksa akun, pengaturan git, dan semua repo
+    Doctor,
     /// Jalankan gh dengan akun repo ini (atau --as <akun>)
     Gh {
         #[arg(long = "as")]
@@ -102,6 +104,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Some(Cmd::Gh { as_login, args }) => cmd::gh(as_login.as_deref(), &args),
+        Some(Cmd::Doctor) => cmd::doctor(),
         None => {
             eprintln!("GUI belum tersedia");
             Ok(ExitCode::FAILURE)
