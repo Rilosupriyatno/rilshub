@@ -2,6 +2,7 @@
 mod accounts_tab;
 mod activity_tab;
 mod clone_dialog;
+mod publish_dialog;
 mod repos_tab;
 
 use eframe::egui;
@@ -60,6 +61,7 @@ pub struct App {
     pub repos_job: Pending<Vec<RepoStatus>>,
     pub view: Option<repos_tab::RepoView>,
     pub clone_dialog: Option<clone_dialog::CloneDialog>,
+    pub publish_dialog: Option<publish_dialog::PublishDialog>,
     pub commits: Vec<CommitRow>,
     pub commits_job: Pending<Vec<CommitRow>>,
     pub bind_choice: Option<String>,
@@ -85,6 +87,7 @@ impl App {
             repos_job: Pending::idle(),
             view: None,
             clone_dialog: None,
+            publish_dialog: None,
             commits: Vec::new(),
             commits_job: Pending::idle(),
             bind_choice: None,
@@ -158,6 +161,9 @@ impl eframe::App for App {
         });
         if self.clone_dialog.is_some() && !clone_dialog::show(self, ctx) {
             self.clone_dialog = None;
+        }
+        if self.publish_dialog.is_some() && !publish_dialog::show(self, ctx) {
+            self.publish_dialog = None;
         }
         egui::CentralPanel::default().show(ctx, |ui| match self.tab {
             Tab::Activity => activity_tab::show(self, ui),

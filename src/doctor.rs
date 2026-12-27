@@ -43,6 +43,9 @@ pub struct CommitRow {
 /// GitHub REST access. Returns the JSON body and the `X-OAuth-Scopes` header.
 pub trait Api: Sync {
     fn get(&self, token: &str, path: &str) -> anyhow::Result<(serde_json::Value, Option<String>)>;
+    fn post(&self, _token: &str, _path: &str, _body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        anyhow::bail!("POST tidak didukung")
+    }
 }
 
 pub struct UreqApi;
@@ -56,6 +59,15 @@ impl Api for UreqApi {
             .call()?;
         let scopes = r.headers().get("x-oauth-scopes").and_then(|v| v.to_str().ok()).map(String::from);
         Ok((r.body_mut().read_json()?, scopes))
+    }
+
+    fn post(&self, token: &str, path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
+        let mut r = ureq::post(&format!("https://api.github.com{path}"))
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("User-Agent", "ghm")
+            .header("Accept", "application/vnd.github+json")
+            .send_json(body)?;
+        Ok(r.body_mut().read_json()?)
     }
 }
 

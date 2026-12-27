@@ -10,3 +10,5 @@ pub mod doctor;
 pub mod login;
 pub mod gitops;
 pub mod remote;
+pub mod readme;
+pub mod publish;

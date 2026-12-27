@@ -119,6 +119,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if ui.button("Clone…").clicked() {
             app.clone_dialog = Some(super::clone_dialog::CloneDialog::new(&app.cfg));
         }
+        if ui.button("Publish folder…").on_hover_text("jadikan folder mana pun repo GitHub baru").clicked() {
+            app.publish_dialog = Some(super::publish_dialog::PublishDialog::new(app, None));
+        }
         if busy {
             ui.spinner();
             ui.label("memeriksa…");
@@ -160,6 +163,14 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
     let Some(status) = app.repos.iter().find(|r| app.view.as_ref().is_some_and(|v| v.path == r.path)).cloned() else {
         return;
     };
+    if status.repo.is_none() {
+        ui.strong(status.path.display().to_string());
+        ui.label("Belum ada di GitHub.");
+        if ui.button("Publish ke GitHub…").clicked() {
+            app.publish_dialog = Some(super::publish_dialog::PublishDialog::new(app, Some(&status.path)));
+        }
+        return;
+    }
     let v = app.view.as_mut().unwrap();
     ui.horizontal(|ui| {
         ui.strong(status.repo.as_ref().map(|x| x.to_string()).unwrap_or_else(|| status.path.display().to_string()));
