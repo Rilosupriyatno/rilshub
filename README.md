@@ -1,46 +1,83 @@
-# ghm — banyak akun GitHub di satu Mac
+<div align="center">
 
-`ghm` membuat git dan `gh` otomatis memakai akun GitHub yang benar untuk setiap repo,
-mencatat setiap akses ke GitHub, dan menampilkan statusnya di jendela kecil (≈ 4,5 MB).
+<img src="assets/icon.png" alt="RilsHub" width="128">
 
-## Pasang
+# RilsHub
+
+**Aplikasi GitHub ringan untuk Mac dengan banyak akun: setiap repo otomatis memakai akun dan email yang benar.**
+
+![Rust](https://img.shields.io/badge/dibangun_dengan-Rust-informational?logo=rust&color=orange) ![Lisensi](https://img.shields.io/badge/license-MIT-blue) ![Commit terakhir](https://img.shields.io/github/last-commit/Rilosupriyatno/rilshub)
+
+</div>
+
+---
+
+## Daftar Isi
+
+- [Teknologi](#teknologi)
+- [Prasyarat](#prasyarat)
+- [Memulai](#memulai)
+- [Penggunaan](#penggunaan)
+- [Pengujian](#pengujian)
+- [Struktur Proyek](#struktur-proyek)
+- [Kontribusi](#kontribusi)
+- [Lisensi](#lisensi)
+
+## Teknologi
+
+- **Bahasa / platform:** Rust
+- **Pustaka utama:** `anyhow`, `chrono`, `clap`, `dirs`, `eframe`, `serde`, `serde_json`, `toml`
+
+## Prasyarat
+
+- Rust (edition 2024) — pasang lewat [rustup](https://rustup.rs)
+- Git
+
+## Memulai
+
+```sh
+git clone https://github.com/Rilosupriyatno/rilshub.git
+cd rilshub
+```
+
+Pasang dependensi dan build:
 
 ```sh
 cargo install --path .
-ghm setup        # pasang ghm ke git; pengaturan lama dicadangkan
-ghm login        # untuk akun yang belum login di gh (diminta oleh setup)
-ghm doctor       # pastikan semuanya ✓
 ```
 
-`ghm uninstall` mengembalikan pengaturan git seperti sebelum ghm.
+## Penggunaan
 
-## Cara kerjanya
+```sh
+ghm
+```
 
-- git meminta password → `ghm` melihat pemilik repo (`github.com/<pemilik>/...`) → memakai token
-  akun itu dari `gh`. Kalau akunnya tidak diketahui, git **gagal** dengan pesan, bukan menebak.
-- Email commit otomatis sesuai akun pemilik repo (lewat `includeIf` di gitconfig global).
-- Token tidak pernah disimpan oleh ghm; semuanya ada di Keychain lewat `gh`.
+## Pengujian
 
-## Perintah
+```sh
+cargo test
+```
 
-| Perintah | Fungsi |
-|---|---|
-| `ghm` / `ghm gui` | buka jendela (Aktivitas, Repo, Akun) |
-| `ghm doctor` | periksa akun, pengaturan git, semua repo; exit 1 kalau ada masalah |
-| `ghm gh <args>` | jalankan `gh` dengan akun repo di folder ini |
-| `ghm gh --as <akun> <args>` | jalankan `gh` dengan akun tertentu (mis. `gh repo create`) |
-| `ghm accounts` / `ghm login` / `ghm logout <akun>` | kelola akun |
-| `ghm bind <akun>` | ikat repo di folder ini ke akun (repo organisasi, dll.) |
-| `ghm bind-org <org> <akun>` | ikat semua repo organisasi ke akun |
-| `ghm fix` | atur nama/email commit repo ini sesuai akunnya |
+## Struktur Proyek
 
-## Untuk agent AI
+- `assets/` — aset (gambar, ikon, berkas statis)
+- `docs/` — dokumentasi
+- `examples/` — contoh penggunaan
+- `scripts/` — skrip pembantu
+- `src/` — kode sumber
 
-- Pakai `git` seperti biasa — akun dipilih otomatis.
-- Untuk perintah `gh`, pakai `ghm gh …` (bukan `gh …` atau `gh auth switch`).
-- Jalankan `ghm doctor` untuk memastikan semuanya benar.
+## Kontribusi
 
-## Berkas
+Kontribusi sangat diterima:
 
-- Pengaturan: `~/.config/ghm/config.toml` (akun, email, binding, folder yang dipindai)
-- Riwayat: `~/.local/state/ghm/activity.jsonl` (dirotasi pada 5 MB, tanpa token)
+1. Fork repo ini
+2. Buat branch fitur: `git checkout -b fitur-baru`
+3. Commit perubahan: `git commit -m "Tambah fitur baru"`
+4. Push branch: `git push origin fitur-baru`
+5. Buka pull request
+
+## Lisensi
+
+Dirilis di bawah lisensi **MIT**.
+
+© 2026 Rilosupriyatno
