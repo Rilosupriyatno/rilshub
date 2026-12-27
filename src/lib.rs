@@ -12,3 +12,4 @@ pub mod gitops;
 pub mod remote;
 pub mod readme;
 pub mod publish;
+pub mod pulls;

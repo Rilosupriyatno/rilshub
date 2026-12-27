@@ -18,6 +18,9 @@ pub struct RepoView {
     pub new_branch: String,
     pub history_rev: String,
     pub conflicts: Vec<String>,
+    pub pr_form: bool,
+    pub pr_title: String,
+    pub pr_body: String,
     snapshot: Pending<(Vec<Branch>, Vec<FileChange>)>,
     diff_job: Pending<String>,
     op: Pending<Result<String, String>>,
@@ -38,6 +41,9 @@ impl RepoView {
             new_branch: String::new(),
             history_rev: "HEAD".into(),
             conflicts: Vec::new(),
+            pr_form: false,
+            pr_title: String::new(),
+            pr_body: String::new(),
             snapshot: Pending::idle(),
             diff_job: Pending::idle(),
             op: Pending::idle(),
@@ -159,6 +165,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
 }
 
+fn open(url: &str) {
+    let _ = ghm::pulls::open_url(url);
+}
+
 fn header(app: &mut App, ui: &mut egui::Ui) {
     let Some(status) = app.repos.iter().find(|r| app.view.as_ref().is_some_and(|v| v.path == r.path)).cloned() else {
         return;
@@ -199,11 +209,60 @@ fn header(app: &mut App, ui: &mut egui::Ui) {
         if ui.add_enabled(enabled, egui::Button::new(push_label)).clicked() {
             v.run("Push", |p| gitops::push(p).map(|_| "Push selesai.".into()));
         }
+        ui.separator();
+        let repo = status.repo.clone().unwrap();
+        let url = ghm::pulls::repo_url(&repo);
+        if ui.button("Buka di GitHub").on_hover_text("issue, Actions, pengaturan repo").clicked() {
+            open(&url);
+        }
+        if ui.button("Daftar PR").clicked() {
+            open(&format!("{url}/pulls"));
+        }
+        let can_pr = current.as_ref().is_some_and(|b| b.upstream.is_some());
+        if ui
+            .add_enabled(enabled && can_pr, egui::Button::new("Buat PR…"))
+            .on_disabled_hover_text("push branch ini dulu")
+            .clicked()
+        {
+            v.pr_form = !v.pr_form;
+            if v.pr_title.is_empty() {
+                v.pr_title = current.as_ref().map(|b| b.name.replace(['-', '_'], " ")).unwrap_or_default();
+            }
+        }
         if v.busy() {
             ui.spinner();
             ui.label(format!("{}…", v.op_name));
         }
     });
+    if v.pr_form {
+        let head = current.as_ref().map(|b| b.name.clone()).unwrap_or_default();
+        ui.group(|ui| {
+            ui.label(format!("Pull request dari {head} ke branch default"));
+            ui.add(egui::TextEdit::singleline(&mut v.pr_title).hint_text("Judul PR").desired_width(f32::INFINITY));
+            ui.add(egui::TextEdit::multiline(&mut v.pr_body).hint_text("Deskripsi (opsional)").desired_rows(3).desired_width(f32::INFINITY));
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!v.busy() && !v.pr_title.trim().is_empty(), egui::Button::new("Buat pull request")).clicked() {
+                    let (repo, login) = (status.repo.clone().unwrap(), status.account.clone().unwrap_or_default());
+                    let (title, body) = (v.pr_title.clone(), v.pr_body.clone());
+                    v.pr_form = false;
+                    v.pr_title.clear();
+                    v.pr_body.clear();
+                    v.run("Buat PR", move |_| {
+                        use ghm::tokens::TokenSource;
+                        let tok = ghm::tokens::GhCli.token(&login)?;
+                        let api = ghm::doctor::UreqApi;
+                        let base = ghm::pulls::default_branch(&api, &tok, &repo)?;
+                        let url = ghm::pulls::create_pr(&api, &tok, &repo, &head, &base, &title, &body)?;
+                        let _ = ghm::pulls::open_url(&url);
+                        Ok(format!("PR dibuat: {url}"))
+                    });
+                }
+                if ui.button("Batal").clicked() {
+                    v.pr_form = false;
+                }
+            });
+        });
+    }
     for c in status.checks.iter().filter(|c| !c.ok || c.warn) {
         ui.colored_label(if c.ok { ui.visuals().warn_fg_color } else { RED }, format!("{}: {}", c.label, c.detail));
     }
