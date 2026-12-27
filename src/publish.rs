@@ -22,7 +22,7 @@ pub fn valid_name(n: &str) -> bool {
 }
 
 /// Create the repo on GitHub, wire `origin`, set the account's identity,
-/// commit the README if given, push `main` (when present) then the current branch.
+/// commit the README if given, push the current branch (it becomes GitHub's default).
 /// Returns the repo's web URL.
 pub fn publish(api: &dyn Api, token: &str, acct: &Account, dir: &Path, req: &PublishRequest) -> anyhow::Result<String> {
     anyhow::ensure!(valid_name(&req.name), "nama repo tidak valid: pakai huruf, angka, -, _ atau .");
@@ -63,12 +63,8 @@ pub fn publish(api: &dyn Api, token: &str, acct: &Account, dir: &Path, req: &Pub
         }
     }
 
-    let current = gitops::current_branch(dir);
-    let has_main = git(dir, &["rev-parse", "--verify", "-q", "refs/heads/main"]).is_ok();
-    if has_main && current.as_deref() != Some("main") {
-        // pushed first so GitHub makes it the default branch
-        git(dir, &["push", "-q", "-u", "origin", "main"])?;
-    }
+    // Only the current branch: GitHub makes the first pushed branch the default,
+    // and that must be the branch the README was just committed to.
     gitops::push(dir)?;
     Ok(html_url)
 }
@@ -129,9 +125,10 @@ mod tests {
         assert_eq!(body["auto_init"], false);
         assert_eq!(sh(&w, &["config", "user.email"]), "me@example.com");
         assert_eq!(sh(&w, &["log", "-1", "--format=%ae %s"]), "me@example.com Tambah README");
-        // main pushed (becomes the default branch), feature pushed with upstream
-        assert!(sh(&remote, &["branch"]).contains("main"));
-        assert!(sh(&remote, &["branch"]).contains("feature"));
+        // only the current branch is pushed: on GitHub the first pushed branch is the
+        // default, and it must be the one carrying the README
+        assert_eq!(sh(&remote, &["branch", "--format=%(refname:short)"]), "feature");
+        assert_eq!(sh(&remote, &["ls-tree", "--name-only", "feature"]), "README.md");
         assert_eq!(sh(&w, &["rev-parse", "--abbrev-ref", "@{u}"]), "origin/feature");
     }
 
