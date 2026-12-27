@@ -31,6 +31,20 @@ pub struct ProjectInfo {
     pub deps: Vec<String>,
     /// top-level entries worth listing (dirs end with '/')
     pub layout: Vec<String>,
+    /// (OS name, install command) from scripts/install-<os>.* — replaces the generic build step
+    pub platforms: Vec<(String, String)>,
+}
+
+fn find_platforms(dir: &Path) -> Vec<(String, String)> {
+    [
+        ("macOS", "scripts/install-macos.sh", "sh scripts/install-macos.sh"),
+        ("Windows", "scripts/install-windows.ps1", "powershell -ExecutionPolicy Bypass -File scripts\\install-windows.ps1"),
+        ("Linux", "scripts/install-linux.sh", "sh scripts/install-linux.sh"),
+    ]
+    .iter()
+    .filter(|(_, f, _)| dir.join(f).is_file())
+    .map(|(os, _, cmd)| (os.to_string(), cmd.to_string()))
+    .collect()
 }
 
 fn read(dir: &Path, f: &str) -> Option<String> {
@@ -265,6 +279,7 @@ pub fn detect(dir: &Path) -> ProjectInfo {
     i.screenshot = find_screenshot(dir);
     i.docs = find_docs(dir);
     i.has_security = dir.join("SECURITY.md").is_file();
+    i.platforms = find_platforms(dir);
     if i.license.is_none() {
         let lic = ["LICENSE", "LICENSE.md", "LICENSE.txt"].iter().find_map(|f| read(dir, f));
         i.license = lic.and_then(|l| {
@@ -359,7 +374,13 @@ pub fn generate(info: &ProjectInfo, full_name: &str) -> String {
     let mut secs: Vec<(&str, String)> = Vec::new();
     let mut start = String::new();
     code_block(&mut start, &[format!("git clone {gh}.git"), format!("cd {folder}")]);
-    if !info.install.is_empty() {
+    if !info.platforms.is_empty() {
+        start.push_str("Pasang sesuai sistem operasi:\n\n");
+        for (os, cmd) in &info.platforms {
+            start.push_str(&format!("**{os}**\n\n"));
+            code_block(&mut start, std::slice::from_ref(cmd));
+        }
+    } else if !info.install.is_empty() {
         start.push_str("Pasang dependensi dan build:\n\n");
         code_block(&mut start, &info.install);
     }
@@ -450,6 +471,10 @@ pub fn generate(info: &ProjectInfo, full_name: &str) -> String {
     let mut badges = Vec::new();
     if let Some(s) = &info.stack {
         badges.push(badge(s, "dibangun dengan", s, "informational", &format!("&logo={}&logoColor=white", logo(s).split('&').next().unwrap_or("")), &gh));
+    }
+    if !info.platforms.is_empty() {
+        let os: Vec<&str> = info.platforms.iter().map(|(o, _)| o.as_str()).collect();
+        badges.push(badge("Platform", "platform", &os.join(" %7C "), "555555", "", &format!("{gh}#memulai")));
     }
     if let Some(v) = &info.version {
         badges.push(badge("Versi", "versi", v, "2f6feb", "", &format!("{gh}/releases")));
@@ -666,5 +691,36 @@ mod tests {
         assert!(md.contains("## Keamanan") && md.contains("SECURITY.md"));
         assert!(md.contains("api.star-history.com") && md.contains("contrib.rocks/image?repo=Owner/t"));
         assert!(!md.contains("## Daftar Isi"));
+    }
+
+    #[test]
+    fn detects_per_os_install_scripts() {
+        let d = tempfile::tempdir().unwrap();
+        write(d.path(), "Cargo.toml", "[package]\nname = \"t\"\n");
+        write(d.path(), "scripts/install-windows.ps1", "x");
+        write(d.path(), "scripts/install-macos.sh", "x");
+        write(d.path(), "scripts/install-linux.sh", "x");
+        let i = detect(d.path());
+        assert_eq!(i.platforms, vec![
+            ("macOS".to_string(), "sh scripts/install-macos.sh".to_string()),
+            ("Windows".to_string(), "powershell -ExecutionPolicy Bypass -File scripts\\install-windows.ps1".to_string()),
+            ("Linux".to_string(), "sh scripts/install-linux.sh".to_string()),
+        ]);
+        assert!(detect(tempfile::tempdir().unwrap().path()).platforms.is_empty());
+    }
+
+    #[test]
+    fn generate_per_os_install_and_platform_badge() {
+        let i = ProjectInfo {
+            name: "t".into(),
+            install: vec!["cargo install --path .".into()],
+            platforms: vec![("macOS".into(), "sh scripts/install-macos.sh".into()), ("Linux".into(), "sh scripts/install-linux.sh".into())],
+            ..Default::default()
+        };
+        let md = generate(&i, "Owner/t");
+        assert!(md.contains("img.shields.io/badge/platform-macOS_%7C_Linux-"), "{md}");
+        assert!(md.contains("**macOS**\n\n```sh\nsh scripts/install-macos.sh\n```"), "{md}");
+        assert!(md.contains("**Linux**\n\n```sh\nsh scripts/install-linux.sh\n```"), "{md}");
+        assert!(!md.contains("Pasang dependensi dan build:"), "per-OS scripts replace the generic build step");
     }
 }

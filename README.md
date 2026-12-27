@@ -4,9 +4,10 @@
 
 # RilsHub
 
-**Aplikasi GitHub ringan untuk Mac dengan banyak akun: setiap repo otomatis memakai akun dan email yang benar.**
+**Aplikasi GitHub ringan untuk macOS, Windows, dan Linux dengan banyak akun: setiap repo otomatis memakai akun dan email yang benar.**
 
 <a href="https://github.com/Rilosupriyatno/rilshub"><img alt="Rust" src="https://img.shields.io/badge/dibangun_dengan-Rust-informational?style=for-the-badge&logo=rust&logoColor=white"></a>
+<a href="https://github.com/Rilosupriyatno/rilshub#memulai"><img alt="Platform" src="https://img.shields.io/badge/platform-macOS_%7C_Windows_%7C_Linux-555555?style=for-the-badge"></a>
 <a href="https://github.com/Rilosupriyatno/rilshub/releases"><img alt="Versi" src="https://img.shields.io/badge/versi-0.1.0-2f6feb?style=for-the-badge"></a>
 <a href="https://github.com/Rilosupriyatno/rilshub#lisensi"><img alt="Lisensi" src="https://img.shields.io/badge/lisensi-MIT-blue?style=for-the-badge"></a>
 <a href="https://github.com/Rilosupriyatno/rilshub/commits"><img alt="Commit terakhir" src="https://img.shields.io/github/last-commit/Rilosupriyatno/rilshub?style=for-the-badge"></a>
@@ -51,10 +52,24 @@ git clone https://github.com/Rilosupriyatno/rilshub.git
 cd rilshub
 ```
 
-Pasang dependensi dan build:
+Pasang sesuai sistem operasi:
+
+**macOS**
 
 ```sh
-cargo install --path .
+sh scripts/install-macos.sh
+```
+
+**Windows**
+
+```sh
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+**Linux**
+
+```sh
+sh scripts/install-linux.sh
 ```
 
 ## Penggunaan
