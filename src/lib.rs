@@ -8,3 +8,5 @@ pub mod setup;
 pub mod ghwrap;
 pub mod doctor;
 pub mod login;
+pub mod gitops;
+pub mod remote;
