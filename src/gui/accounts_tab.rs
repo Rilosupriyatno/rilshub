@@ -25,7 +25,7 @@ fn start_login() -> LoginFlow {
         // compare against gh, not the ghm config: an account can be in the config but not yet in gh
         let known = ghm::setup::gh_accounts();
         let mut child = Command::new(ghm::tokens::gh_bin())
-            .args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"])
+            .args(["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key", "--scopes", "workflow"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
