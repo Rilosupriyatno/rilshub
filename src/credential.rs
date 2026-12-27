@@ -22,6 +22,13 @@ pub fn op_from_args(args: &str) -> &'static str {
 }
 
 /// Walk up to 3 ancestor processes looking for the git command.
+#[cfg(not(unix))]
+pub fn detect_op() -> String {
+    // the parent git command is only used for the activity log; Windows has no cheap `ps`
+    "access".to_string()
+}
+
+#[cfg(unix)]
 pub fn detect_op() -> String {
     use std::process::Command;
     let ps = |args: &[&str]| -> Option<String> {

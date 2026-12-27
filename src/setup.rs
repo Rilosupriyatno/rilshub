@@ -58,7 +58,16 @@ pub struct Backup {
 }
 
 pub fn is_ghm_helper(v: &str) -> bool {
-    v.ends_with("ghm credential")
+    let v = v.trim_end();
+    let Some(cmd) = v.strip_suffix(" credential") else { return false };
+    let exe = cmd.trim_end_matches('\'');
+    exe.ends_with("/ghm") || exe.ends_with("/ghm.exe") || exe.ends_with("\\ghm.exe") || exe == "!ghm"
+}
+
+/// git runs `!` helpers through sh (Git Bash on Windows): forward slashes, single-quoted.
+pub fn helper_value(ghm_exe: &Path) -> String {
+    let p = ghm_exe.display().to_string().replace('\\', "/").replace('\'', "'\\''");
+    format!("!'{p}' credential")
 }
 
 /// git's `hasconfig` glob is case-sensitive, so cover the login as typed, lowercased,
@@ -85,7 +94,7 @@ pub fn setup(cfg: &Config, git: &dyn Git, ghm_exe: &Path, dir: &Path) -> anyhow:
         "belum ada akun — login dulu dengan `gh auth login`, lalu jalankan ghm setup lagi"
     );
     std::fs::create_dir_all(dir)?;
-    let ours = format!("!{} credential", ghm_exe.display());
+    let ours = helper_value(ghm_exe);
     let current = git.get_all(HELPER_KEY);
     if current != ["".to_string(), ours.clone()] {
         let backup = dir.join("backup.toml");
@@ -208,6 +217,9 @@ pub fn gh_accounts() -> Vec<String> {
 /// GitHub logins with a github.com password in the macOS Keychain
 /// (numeric ids are mapped to logins through the public API).
 pub fn keychain_github_accounts() -> Vec<String> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
     let Ok(o) = Command::new("security").args(["find-internet-password", "-s", "github.com"]).output() else {
         return Vec::new();
     };
@@ -293,7 +305,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = git_with_gh();
         setup(&cfg(), &g, Path::new("/x/ghm"), d.path()).unwrap();
-        assert_eq!(g.get_all(HELPER_KEY), ["", "!/x/ghm credential"]);
+        assert_eq!(g.get_all(HELPER_KEY), ["", "!'/x/ghm' credential"]);
         assert_eq!(g.get_all(HTTPPATH_KEY), ["true"]);
     }
 
@@ -398,5 +410,27 @@ mod tests {
         let t = "keychain: \"x\"\nattributes:\n    \"acct\"<blob>=\"45519950\"\n    \"srvr\"<blob>=\"github.com\"\n";
         assert_eq!(parse_keychain_acct(t), ["45519950"]);
         assert!(parse_keychain_acct("nothing").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+
+    #[test]
+    fn helper_value_quotes_and_uses_forward_slashes() {
+        assert_eq!(helper_value(Path::new("/Users/x/.cargo/bin/ghm")), "!'/Users/x/.cargo/bin/ghm' credential");
+        assert_eq!(
+            helper_value(Path::new(r"C:\Users\Rilo B\.cargo\bin\ghm.exe")),
+            "!'C:/Users/Rilo B/.cargo/bin/ghm.exe' credential"
+        );
+    }
+
+    #[test]
+    fn recognizes_helper_on_every_os() {
+        assert!(is_ghm_helper("!/x/ghm credential"));
+        assert!(is_ghm_helper("!'C:/a b/ghm.exe' credential"));
+        assert!(is_ghm_helper("!'/x/ghm' credential"));
+        assert!(!is_ghm_helper("!/opt/homebrew/bin/gh auth git-credential"));
     }
 }

@@ -119,8 +119,24 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Some(Cmd::Gh { as_login, args }) => cmd::gh(as_login.as_deref(), &args),
         Some(Cmd::Doctor) => cmd::doctor(),
         Some(Cmd::Gui) | None => {
+            hide_console();
             gui::run()?;
             Ok(ExitCode::SUCCESS)
         }
     }
 }
+
+/// Windows: ghm is a console program (git reads the credential helper's stdout), so the
+/// GUI detaches from the console window it was started with.
+#[cfg(windows)]
+fn hide_console() {
+    unsafe extern "system" {
+        fn FreeConsole() -> i32;
+    }
+    unsafe {
+        FreeConsole();
+    }
+}
+
+#[cfg(not(windows))]
+fn hide_console() {}

@@ -175,9 +175,18 @@ impl eframe::App for App {
     }
 }
 
-/// egui's bundled fonts lack ✓/✗; use a macOS system font as fallback (not embedded, keeps the binary small).
+/// egui's bundled fonts lack ✓/✗; use a system font as fallback (not embedded, keeps the binary small).
 fn add_symbol_font(ctx: &egui::Context) {
-    let Ok(bytes) = std::fs::read("/System/Library/Fonts/Supplemental/Arial Unicode.ttf") else { return };
+    const CANDIDATES: &[&str] = &[
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        r"C:\Windows\Fonts\seguisym.ttf",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    ];
+    let Some(bytes) = CANDIDATES.iter().find_map(|p| std::fs::read(p).ok()) else { return };
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("symbols".into(), egui::FontData::from_owned(bytes));
     for fam in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {

@@ -111,7 +111,7 @@ fn login_panel(app: &mut App, ui: &mut egui::Ui) {
                             ui.horizontal(|ui| {
                                 if ui.button("Salin & buka GitHub").clicked() {
                                     ui.ctx().copy_text(c.clone());
-                                    let _ = Command::new("open").arg(DEVICE_URL).spawn();
+                                    let _ = ghm::pulls::open_url(DEVICE_URL);
                                 }
                                 ui.spinner();
                                 ui.label("menunggu persetujuan di browser…");
@@ -120,7 +120,11 @@ fn login_panel(app: &mut App, ui: &mut egui::Ui) {
                     }
                     if ui.button("Batal").clicked() {
                         if let Some(p) = *pid.lock().unwrap() {
-                            let _ = Command::new("kill").arg(p.to_string()).status();
+                            let _ = if cfg!(windows) {
+                                Command::new("taskkill").args(["/PID", &p.to_string(), "/T", "/F"]).status()
+                            } else {
+                                Command::new("kill").arg(p.to_string()).status()
+                            };
                         }
                     }
                 });
