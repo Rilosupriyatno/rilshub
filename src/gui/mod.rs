@@ -65,6 +65,7 @@ pub struct App {
     pub account_checks: Vec<Check>,
     pub accounts_job: Pending<Vec<Check>>,
     pub login: accounts_tab::LoginFlow,
+    pub confirm_remove: Option<String>,
 }
 
 impl App {
@@ -87,6 +88,7 @@ impl App {
             account_checks: Vec::new(),
             accounts_job: Pending::idle(),
             login: accounts_tab::LoginFlow::Idle,
+            confirm_remove: None,
         };
         app.refresh_repos();
         app.refresh_accounts();

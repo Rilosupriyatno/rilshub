@@ -158,6 +158,33 @@ pub fn uninstall(git: &dyn Git, dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Remove an account from the config and its identity rules from git.
+/// Signing out of gh is the caller's job (and only when gh knows the account).
+pub fn remove_account(cfg: &mut Config, git: &dyn Git, dir: &Path, login: &str) -> anyhow::Result<crate::config::Account> {
+    let a = cfg.account(login).cloned().ok_or_else(|| anyhow::anyhow!("akun {login} tidak ada"))?;
+    cfg.accounts.retain(|x| x.login != a.login);
+    cfg.repo_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
+    cfg.org_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
+    for k in includeif_keys(&a.login) {
+        git.unset_all(&k)?;
+    }
+    let _ = std::fs::remove_file(identity_file(dir, &a.login));
+    Ok(a)
+}
+
+/// Sign the account out of gh if gh knows it. Ok(false) = it was not in gh.
+pub fn gh_logout(login: &str) -> anyhow::Result<bool> {
+    if !gh_accounts().iter().any(|g| g.eq_ignore_ascii_case(login)) {
+        return Ok(false);
+    }
+    let o = Command::new(crate::tokens::gh_bin())
+        .args(["auth", "logout", "--hostname", "github.com", "--user", login])
+        .stdin(std::process::Stdio::null())
+        .output()?;
+    anyhow::ensure!(o.status.success(), "gh auth logout gagal: {}", String::from_utf8_lossy(&o.stderr).trim());
+    Ok(true)
+}
+
 /// Logins from `gh auth status` output.
 pub fn parse_gh_status(text: &str) -> Vec<String> {
     text.lines()
@@ -337,6 +364,27 @@ mod tests {
         for k in &keys {
             assert!(g.get_all(k).is_empty(), "{k}");
         }
+    }
+
+    #[test]
+    fn remove_account_clears_config_and_identity() {
+        let d = tempfile::tempdir().unwrap();
+        let g = git_with_gh();
+        let mut c = cfg();
+        c.bind_org("acme", "Rilosupriyatno");
+        c.bind_repo("x/y", "iomedia212000-web");
+        setup(&c, &g, Path::new("/x/ghm"), d.path()).unwrap();
+        let removed = remove_account(&mut c, &g, d.path(), "rilosupriyatno").unwrap();
+        assert_eq!(removed.login, "Rilosupriyatno");
+        assert!(c.account("Rilosupriyatno").is_none());
+        assert!(c.org_bindings.is_empty());
+        assert_eq!(c.repo_bindings.len(), 1);
+        for k in includeif_keys("Rilosupriyatno") {
+            assert!(g.get_all(&k).is_empty(), "{k}");
+        }
+        assert!(!identity_file(d.path(), "Rilosupriyatno").exists());
+        assert_eq!(g.get_all(&includeif_keys("iomedia212000-web")[0]).len(), 1);
+        assert!(remove_account(&mut c, &g, d.path(), "nobody").is_err());
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! Interactive CLI commands (thin wrappers over the library).
 use anyhow::{Context, bail};
 use ghm::config::{Account, Config, config_dir, config_path};
-use ghm::identity::{fix_repo, identity_file};
+use ghm::identity::fix_repo;
 use ghm::resolve::{repo_of_dir, resolve};
-use ghm::setup::{self, RealGit, gh_accounts, includeif_keys, is_ghm_helper, keychain_github_accounts};
+use ghm::setup::{self, RealGit, gh_accounts, is_ghm_helper, keychain_github_accounts};
 use ghm::tokens::{GhCli, TokenSource};
 use std::io::Write;
 use std::process::Command;
@@ -93,7 +93,6 @@ pub fn login() -> anyhow::Result<()> {
 }
 
 pub fn logout(login: &str) -> anyhow::Result<()> {
-    use ghm::setup::Git;
     let mut cfg = load()?;
     let Some(a) = cfg.account(login).cloned() else { bail!("akun {login} tidak ada") };
     let ans = prompt(&format!("Hapus akun {} dari ghm dan gh (token dicabut)? ketik ya", a.login), "tidak")?;
@@ -101,20 +100,9 @@ pub fn logout(login: &str) -> anyhow::Result<()> {
         println!("Dibatalkan.");
         return Ok(());
     }
-    let st = Command::new(ghm::tokens::gh_bin())
-        .args(["auth", "logout", "--hostname", "github.com", "--user", &a.login])
-        .status()?;
-    if !st.success() {
-        bail!("gh auth logout gagal — akun {} tidak dihapus", a.login);
-    }
-    cfg.accounts.retain(|x| x.login != a.login);
-    cfg.repo_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
-    cfg.org_bindings.retain(|_, v| !v.eq_ignore_ascii_case(&a.login));
+    setup::gh_logout(&a.login)?;
+    setup::remove_account(&mut cfg, &RealGit, &config_dir(), &a.login)?;
     cfg.save(&config_path())?;
-    for k in includeif_keys(&a.login) {
-        RealGit.unset_all(&k)?;
-    }
-    let _ = std::fs::remove_file(identity_file(&config_dir(), &a.login));
     println!("Akun {} dihapus.", a.login);
     Ok(())
 }

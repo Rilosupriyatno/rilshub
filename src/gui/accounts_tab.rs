@@ -1,4 +1,4 @@
-use super::{App, GREEN, Pending, RED, run_in_terminal};
+use super::{App, GREEN, Pending, RED};
 use eframe::egui;
 use ghm::config::{Account, config_dir, config_path};
 use ghm::login::{DEVICE_URL, GhUser, fetch_user, new_logins, parse_device_code};
@@ -161,6 +161,20 @@ fn login_panel(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
+fn remove(app: &mut App, login: &str) -> String {
+    app.reload_config();
+    if let Err(e) = ghm::setup::gh_logout(login) {
+        return format!("Gagal: {e}");
+    }
+    match ghm::setup::remove_account(&mut app.cfg, &ghm::setup::RealGit, &config_dir(), login) {
+        Ok(a) => match app.cfg.save(&config_path()) {
+            Ok(()) => format!("Akun {} dihapus.", a.login),
+            Err(e) => format!("Gagal menyimpan: {e}"),
+        },
+        Err(e) => format!("Gagal: {e}"),
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.heading("Akun");
@@ -195,11 +209,21 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             };
             ui.strong(&a.login);
             ui.label(check.map(|c| c.detail.clone()).unwrap_or_else(|| a.email.clone()));
-            if ui.button("Hapus").clicked() {
-                app.message = match run_in_terminal(&format!("logout '{}'", a.login)) {
-                    Ok(()) => format!("Konfirmasi penghapusan {} di Terminal.", a.login),
-                    Err(e) => format!("Gagal membuka Terminal: {e}"),
-                };
+            if app.confirm_remove.as_deref() == Some(a.login.as_str()) {
+                ui.horizontal(|ui| {
+                    ui.colored_label(RED, "Yakin? Token login akun ini dicabut.");
+                    if ui.button("Ya, hapus").clicked() {
+                        app.message = remove(app, &a.login);
+                        app.confirm_remove = None;
+                        app.refresh_accounts();
+                        app.refresh_repos();
+                    }
+                    if ui.button("Batal").clicked() {
+                        app.confirm_remove = None;
+                    }
+                });
+            } else if ui.button("Hapus").clicked() {
+                app.confirm_remove = Some(a.login.clone());
             }
             ui.end_row();
         }
