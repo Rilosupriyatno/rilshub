@@ -76,7 +76,7 @@ impl App {
     fn new() -> Self {
         let cfg = Config::load(&config_path()).unwrap_or_default();
         let mut app = App {
-            tab: Tab::Activity,
+            tab: Tab::Repos,
             cfg,
             message: String::new(),
             events: Vec::new(),
@@ -149,24 +149,47 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_jobs();
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Activity, "Aktivitas");
-                ui.selectable_value(&mut self.tab, Tab::Repos, "Repo");
-                ui.selectable_value(&mut self.tab, Tab::Accounts, "Akun");
-                if !self.message.is_empty() {
-                    ui.separator();
-                    ui.label(&self.message);
-                }
+        egui::TopBottomPanel::top("tabs")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(16.0, 10.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.heading(egui::RichText::new("RilsHub").strong());
+                    ui.add_space(16.0);
+                    for (tab, label, hint) in [
+                        (Tab::Repos, "📁  Repo", "repo di komputer ini: commit, branch, push"),
+                        (Tab::Accounts, "👤  Akun", "akun GitHub yang terhubung"),
+                        (Tab::Activity, "🕘  Aktivitas", "riwayat akses ke GitHub"),
+                    ] {
+                        let text = egui::RichText::new(label).size(15.0);
+                        if ui.selectable_label(self.tab == tab, text).on_hover_text(hint).clicked() {
+                            self.tab = tab;
+                        }
+                    }
+                });
             });
-        });
+        if !self.message.is_empty() {
+            egui::TopBottomPanel::bottom("message")
+                .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("ℹ");
+                        ui.add(egui::Label::new(&self.message).wrap());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("✕").on_hover_text("tutup pesan").clicked() {
+                                self.message.clear();
+                            }
+                        });
+                    });
+                });
+        }
         if self.clone_dialog.is_some() && !clone_dialog::show(self, ctx) {
             self.clone_dialog = None;
         }
         if self.publish_dialog.is_some() && !publish_dialog::show(self, ctx) {
             self.publish_dialog = None;
         }
-        egui::CentralPanel::default().show(ctx, |ui| match self.tab {
+        let body = egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(16.0));
+        egui::CentralPanel::default().frame(body).show(ctx, |ui| match self.tab {
             Tab::Activity => activity_tab::show(self, ui),
             Tab::Repos => repos_tab::show(self, ui),
             Tab::Accounts => accounts_tab::show(self, ui),
@@ -196,9 +219,35 @@ fn add_symbol_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// Larger text, roomier controls and rounded corners: easier to read and to click.
+fn apply_style(ctx: &egui::Context) {
+    use egui::{FontFamily::Proportional, FontId, TextStyle};
+    ctx.all_styles_mut(|style| {
+        style.text_styles = [
+            (TextStyle::Heading, FontId::new(20.0, Proportional)),
+            (TextStyle::Body, FontId::new(14.0, Proportional)),
+            (TextStyle::Button, FontId::new(14.0, Proportional)),
+            (TextStyle::Small, FontId::new(11.0, Proportional)),
+            (TextStyle::Monospace, FontId::new(13.0, egui::FontFamily::Monospace)),
+        ]
+        .into();
+        let s = &mut style.spacing;
+        s.item_spacing = egui::vec2(8.0, 8.0);
+        s.button_padding = egui::vec2(10.0, 5.0);
+        s.interact_size.y = 26.0;
+        s.combo_width = 180.0;
+        let rounding = egui::Rounding::same(6.0);
+        let v = &mut style.visuals;
+        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+            w.rounding = rounding;
+        }
+        v.window_rounding = egui::Rounding::same(10.0);
+    });
+}
+
 pub fn run() -> anyhow::Result<()> {
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([900.0, 600.0]).with_title("RilsHub").with_app_id("RilsHub").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")).unwrap_or_default()),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1000.0, 680.0]).with_min_inner_size([720.0, 480.0]).with_title("RilsHub").with_app_id("RilsHub").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native(
@@ -206,6 +255,7 @@ pub fn run() -> anyhow::Result<()> {
         opts,
         Box::new(|cc| {
             add_symbol_font(&cc.egui_ctx);
+            apply_style(&cc.egui_ctx);
             Ok(Box::new(App::new()))
         }),
     )

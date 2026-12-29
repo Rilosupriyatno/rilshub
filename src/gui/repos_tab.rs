@@ -138,23 +138,34 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.separator();
 
-    egui::SidePanel::left("repo_list").resizable(true).default_width(220.0).show_inside(ui, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for i in 0..app.repos.len() {
-                let r = &app.repos[i];
-                let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let (mark, color) = if r.ok() { ("✓", GREEN) } else { ("✗", RED) };
-                let text = egui::RichText::new(format!("{mark} {name}")).color(color);
-                let sel = app.view.as_ref().is_some_and(|v| v.path == r.path);
-                if ui.selectable_label(sel, text).clicked() {
-                    select(app, i);
+    egui::SidePanel::left("repo_list").resizable(true).min_width(200.0).default_width(240.0).show_inside(ui, |ui| {
+        if app.repos.is_empty() && !app.repos_job.busy() {
+            ui.weak("Belum ada repo ditemukan. Klik \"Clone…\" atau \"Publish folder…\" untuk mulai.");
+        }
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                for i in 0..app.repos.len() {
+                    let r = &app.repos[i];
+                    let name = r.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    let (mark, color, state) = if r.ok() { ("✓", GREEN, "semua beres") } else { ("✗", RED, "perlu perhatian") };
+                    let text = egui::RichText::new(format!("{mark}  {name}")).color(color);
+                    let sel = app.view.as_ref().is_some_and(|v| v.path == r.path);
+                    let hint = format!("{}\n{state}{}", r.path.display(), r.account.as_deref().map(|a| format!(" · akun {a}")).unwrap_or_default());
+                    if ui.add(egui::SelectableLabel::new(sel, text)).on_hover_text(hint).clicked() {
+                        select(app, i);
+                    }
                 }
-            }
+            });
         });
     });
 
     if app.view.is_none() {
-        ui.label("Pilih repo di kiri.");
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() / 3.0);
+            ui.heading("📁");
+            ui.label("Pilih repo di daftar sebelah kiri untuk melihat perubahan, branch, dan riwayatnya.");
+            ui.weak("✓ hijau = akun & email sudah benar · ✗ merah = perlu perhatian");
+        });
         return;
     }
     egui::ScrollArea::vertical().id_salt("repo_main").auto_shrink(false).show(ui, |ui| {

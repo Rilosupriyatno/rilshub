@@ -1,0 +1,76 @@
+name: Release
+
+# Push a tag like v0.2.0 to build every platform and publish a GitHub Release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            asset: RilsHub-macos-universal.zip
+          - os: windows-latest
+            asset: RilsHub-windows-x86_64.zip
+          - os: ubuntu-latest
+            asset: RilsHub-linux-x86_64.tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - name: Linux GUI libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+
+      - name: Package (macOS, Intel + Apple Silicon)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          lipo -create -output ghm target/aarch64-apple-darwin/release/ghm target/x86_64-apple-darwin/release/ghm
+          sh scripts/make-macos-app.sh ghm dist/RilsHub.app
+          codesign --force --deep -s - dist/RilsHub.app
+          ditto -c -k --keepParent dist/RilsHub.app ${{ matrix.asset }}
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --release
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\ghm.exe dist\RilsHub.exe
+          Copy-Item assets\icon.ico dist\
+          Compress-Archive -Path dist\* -DestinationPath ${{ matrix.asset }}
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --release
+          mkdir -p dist/RilsHub
+          cp target/release/ghm assets/icon.png dist/RilsHub/
+          tar -C dist -czf ${{ matrix.asset }} RilsHub
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: RilsHub-*
+          generate_release_notes: true

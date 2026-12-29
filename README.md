@@ -9,11 +9,12 @@
 Aplikasi GitHub desktop yang ringan untuk macOS, Windows, dan Linux. RilsHub memilih akun yang benar untuk setiap repo secara otomatis, sehingga `git push` dari aplikasi, terminal, maupun agen AI selalu berhasil dan setiap commit tercatat atas nama yang tepat.
 
 <a href="https://github.com/Rilosupriyatno/rilshub"><img alt="Rust" src="https://img.shields.io/badge/dibangun_dengan-Rust-informational?style=for-the-badge&logo=rust&logoColor=white"></a>
+<a href="https://github.com/Rilosupriyatno/rilshub/releases/latest"><img alt="Download" src="https://img.shields.io/github/v/release/Rilosupriyatno/rilshub?style=for-the-badge&label=download&color=2ea44f"></a>
 <a href="#instalasi"><img alt="Platform" src="https://img.shields.io/badge/platform-macOS_%7C_Windows_%7C_Linux-555555?style=for-the-badge"></a>
 <a href="https://github.com/Rilosupriyatno/rilshub/actions"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Rilosupriyatno/rilshub/ci.yml?branch=main&style=for-the-badge&label=CI"></a>
 <a href="#lisensi"><img alt="Lisensi" src="https://img.shields.io/badge/lisensi-MIT-blue?style=for-the-badge"></a>
 
-**[Mengapa RilsHub](#mengapa-rilshub)** · **[Fitur](#fitur)** · **[Instalasi](#instalasi)** · **[Cara kerja](#cara-kerja)** · **[Agen AI](#untuk-agen-ai-dan-terminal)** · **[CLI](#perintah-cli)** · **[FAQ](#pemecahan-masalah)**
+**[Mengapa RilsHub](#mengapa-rilshub)** · **[Fitur](#fitur)** · **[Download](#download)** · **[Instalasi](#instalasi)** · **[Cara kerja](#cara-kerja)** · **[Agen AI](#untuk-agen-ai-dan-terminal)** · **[CLI](#perintah-cli)** · **[FAQ](#pemecahan-masalah)**
 
 </div>
 
@@ -69,7 +70,27 @@ Saat mem-publish proyek baru, RilsHub membaca manifes proyek (`Cargo.toml`, `pac
 
 Satu program Rust berukuran sekitar **5 MB**, tanpa runtime, tanpa layanan latar belakang. Antarmuka memakai [egui](https://github.com/emilk/egui), sehingga tampilannya sama di ketiga sistem operasi.
 
+## Download
+
+Unduh versi terbaru, langsung pakai — tidak perlu Rust atau membangun dari sumber.
+
+| Sistem | Unduh | Cara memasang |
+| --- | --- | --- |
+| **macOS** (Apple Silicon & Intel) | [RilsHub-macos-universal.zip](https://github.com/Rilosupriyatno/rilshub/releases/latest/download/RilsHub-macos-universal.zip) | Ekstrak, seret `RilsHub.app` ke folder **Applications**. |
+| **Windows** (64-bit) | [RilsHub-windows-x86_64.zip](https://github.com/Rilosupriyatno/rilshub/releases/latest/download/RilsHub-windows-x86_64.zip) | Ekstrak, lalu klik dua kali `RilsHub.exe`. |
+| **Linux** (x86_64) | [RilsHub-linux-x86_64.tar.gz](https://github.com/Rilosupriyatno/rilshub/releases/latest/download/RilsHub-linux-x86_64.tar.gz) | `tar xzf RilsHub-linux-x86_64.tar.gz && ./RilsHub/ghm` |
+
+Semua versi ada di halaman [Releases](https://github.com/Rilosupriyatno/rilshub/releases).
+
+> **Pertama kali dibuka di macOS:** aplikasi belum ditandatangani Apple, jadi macOS akan memblokirnya. Klik kanan `RilsHub.app` → **Open** → **Open**, atau jalankan `xattr -cr /Applications/RilsHub.app` sekali.
+>
+> **Windows:** jika muncul SmartScreen, klik **More info** → **Run anyway**.
+
+Tetap butuh [Git](https://git-scm.com) dan [GitHub CLI](https://cli.github.com) (`gh`) terpasang. Setelah itu lanjut ke [Langkah pertama](#langkah-pertama).
+
 ## Instalasi
+
+Lebih suka membangun sendiri dari sumber? Ikuti langkah di bawah.
 
 ### Prasyarat
 
