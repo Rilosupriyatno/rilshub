@@ -1,4 +1,4 @@
-use super::{App, GREEN, Pending, RED};
+use super::{App, GREEN, Pending, RED, card, primary};
 use eframe::egui;
 use ghm::config::{Account, config_dir, config_path};
 use ghm::login::{DEVICE_URL, GhUser, fetch_user, new_logins, parse_device_code};
@@ -219,9 +219,9 @@ fn remove(app: &mut App, login: &str) -> String {
 
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.heading("Akun");
         let idle = matches!(app.login, LoginFlow::Idle);
-        if ui.add_enabled(idle, egui::Button::new("Tambah akun")).clicked() {
+        let add = if app.cfg.accounts.is_empty() { primary("Tambah akun GitHub") } else { egui::Button::new("Tambah akun") };
+        if ui.add_enabled(idle, add).clicked() {
             app.reload_config();
             app.login = start_login();
         }
@@ -234,15 +234,16 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             ui.spinner();
         }
     });
-    ui.separator();
+    ui.add_space(8.0);
     login_panel(app, ui);
 
     if app.cfg.accounts.is_empty() {
-        ui.label("Belum ada akun. Klik Tambah akun.");
+        ui.label("Belum ada akun yang terhubung.");
+        ui.weak("Tambahkan setiap akun GitHub yang kamu pakai. RilsHub lalu memilih akun yang tepat untuk tiap repo.");
         return;
     }
     let accounts = app.cfg.accounts.clone();
-    egui::Grid::new("accounts").striped(true).num_columns(4).spacing([16.0, 6.0]).show(ui, |ui| {
+    card(ui, &format!("Akun terhubung ({})", accounts.len()), |ui| egui::Grid::new("accounts").striped(true).num_columns(4).spacing([16.0, 6.0]).min_row_height(30.0).show(ui, |ui| {
         for a in &accounts {
             let check = app.account_checks.iter().find(|c| c.label == a.login);
             match check {
@@ -250,7 +251,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 None => ui.label("…"),
             };
             ui.strong(&a.login);
-            ui.label(check.map(|c| c.detail.clone()).unwrap_or_else(|| a.email.clone()));
+            ui.weak(check.map(|c| c.detail.clone()).unwrap_or_else(|| a.email.clone()));
             if app.confirm_remove.as_deref() == Some(a.login.as_str()) {
                 ui.horizontal(|ui| {
                     ui.colored_label(RED, "Yakin? Token login akun ini dicabut.");
@@ -269,5 +270,5 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             }
             ui.end_row();
         }
-    });
+    }));
 }

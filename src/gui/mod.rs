@@ -14,6 +14,26 @@ use std::time::{Duration, Instant};
 
 pub const RED: egui::Color32 = egui::Color32::from_rgb(220, 70, 70);
 pub const GREEN: egui::Color32 = egui::Color32::from_rgb(70, 170, 90);
+pub const ACCENT: egui::Color32 = egui::Color32::from_rgb(38, 110, 200);
+
+/// The one button a screen wants you to press next: filled with the accent color.
+pub fn primary(text: impl Into<String>) -> egui::Button<'static> {
+    egui::Button::new(egui::RichText::new(text.into()).color(egui::Color32::WHITE)).fill(ACCENT)
+}
+
+/// A titled, padded block that groups one part of a screen.
+pub fn card<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::group(ui.style())
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(egui::Margin::same(12.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(title).strong().size(15.0));
+            ui.add_space(4.0);
+            add(ui)
+        })
+        .inner
+}
 
 /// A value being computed on a worker thread.
 pub struct Pending<T>(Option<Receiver<T>>);
@@ -156,9 +176,9 @@ impl eframe::App for App {
                     ui.heading(egui::RichText::new("RilsHub").strong());
                     ui.add_space(16.0);
                     for (tab, label, hint) in [
-                        (Tab::Repos, "📁  Repo", "repo di komputer ini: commit, branch, push"),
-                        (Tab::Accounts, "👤  Akun", "akun GitHub yang terhubung"),
-                        (Tab::Activity, "🕘  Aktivitas", "riwayat akses ke GitHub"),
+                        (Tab::Repos, "Repo", "repo di komputer ini: commit, branch, push"),
+                        (Tab::Accounts, "Akun", "akun GitHub yang terhubung"),
+                        (Tab::Activity, "Aktivitas", "riwayat akses ke GitHub"),
                     ] {
                         let text = egui::RichText::new(label).size(15.0);
                         if ui.selectable_label(self.tab == tab, text).on_hover_text(hint).clicked() {
@@ -172,7 +192,6 @@ impl eframe::App for App {
                 .frame(egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(16.0, 8.0)))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("ℹ");
                         ui.add(egui::Label::new(&self.message).wrap());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.small_button("✕").on_hover_text("tutup pesan").clicked() {

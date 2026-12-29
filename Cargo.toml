@@ -2,7 +2,7 @@
 name = "rilshub"
 description = "RilsHub — aplikasi GitHub ringan untuk macOS, Windows, dan Linux dengan banyak akun: setiap repo otomatis memakai akun dan email yang benar."
 license = "MIT"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 
 [lib]

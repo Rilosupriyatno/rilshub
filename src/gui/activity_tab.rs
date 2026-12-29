@@ -32,11 +32,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     repos.dedup();
 
     ui.horizontal(|ui| {
-        ui.heading("Riwayat akses ke GitHub");
+        ui.label("Tampilkan:");
         filter_combo(ui, "f_acct", "akun", &mut app.filter_account, accounts);
         filter_combo(ui, "f_repo", "repo", &mut app.filter_repo, repos);
     });
-    ui.separator();
+    ui.add_space(4.0);
 
     let rows: Vec<_> = app
         .events
@@ -45,7 +45,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         .filter(|e| app.filter_repo.as_ref().is_none_or(|r| e.repo.as_ref() == Some(r)))
         .collect();
     if rows.is_empty() {
-        ui.label("Belum ada aktivitas. Riwayat muncul setelah git atau `ghm gh` mengakses GitHub.");
+        ui.label("Belum ada aktivitas.");
+        ui.weak("Setiap kali git atau `ghm gh` menghubungi GitHub, catatannya muncul di sini.");
         return;
     }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
